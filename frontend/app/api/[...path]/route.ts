@@ -51,7 +51,7 @@ async function proxyToBackend(request: Request): Promise<Response> {
     }
 
     return new Response(
-      BODYLESS_METHODS.has(request.method) || upstream.status === 204 || upstream.status === 304
+      request.method === 'HEAD' || upstream.status === 204 || upstream.status === 304
         ? null
         : upstream.body,
       { status: upstream.status, statusText: upstream.statusText, headers: responseHeaders },
