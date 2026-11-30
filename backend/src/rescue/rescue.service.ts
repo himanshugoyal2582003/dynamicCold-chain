@@ -96,7 +96,7 @@ export class RescueService {
 
     async generateRecommendations(actor: RescueActor, tripId: string) {
         const trip = await this.getAuthorizedTrip(actor, tripId);
-        if (trip.status !== 'IN_PROGRESS' || !trip.started_at || trip.ended_at || !trip.truck_active) {
+        if (trip.status !== 'IN_PROGRESS' || !trip.started_at || !trip.truck_active) {
             throw new BadRequestException('Rescue requires an active trip');
         }
         const existing = await this.findActive(actor, tripId);
@@ -132,7 +132,7 @@ export class RescueService {
             `WITH trip AS (
                 SELECT tr.* FROM trips tr JOIN trucks t ON t.id = tr.truck_id
                 WHERE tr.id = $1 AND ${ACCESS} AND tr.truck_id = $4 AND tr.started_at::text = $5
-                    AND tr.status = 'IN_PROGRESS' AND tr.ended_at IS NULL AND t.active
+                    AND tr.status = 'IN_PROGRESS' AND t.active
                     AND upper(btrim(t.iot_connection_number)) = $15
                     AND $6::timestamptz >= clock_timestamp() - interval '30 seconds'
                     AND $7::timestamptz >= clock_timestamp() - interval '60 seconds'
@@ -223,7 +223,7 @@ export class RescueService {
             `WITH trip AS (
                 SELECT tr.* FROM trips tr JOIN trucks t ON t.id = tr.truck_id
                 WHERE tr.id = $1 AND ${ACCESS}
-                    AND (NOT $10::boolean OR (tr.status = 'IN_PROGRESS' AND tr.ended_at IS NULL AND t.active))
+                    AND (NOT $10::boolean OR (tr.status = 'IN_PROGRESS' AND t.active))
                     AND (NOT $12::boolean OR (
                         upper(btrim(t.iot_connection_number)) = $13
                         AND $14::timestamptz >= clock_timestamp() - interval '30 seconds'

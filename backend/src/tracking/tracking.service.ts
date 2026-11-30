@@ -251,7 +251,7 @@ export class TrackingService implements OnModuleInit {
       LEFT JOIN users u_owner ON u_owner.id = t.owner_id
       LEFT JOIN iot_devices d ON d.connection_number = t.iot_connection_number AND d.active = true
       LEFT JOIN users u_driver ON u_driver.truck_id = t.id AND u_driver.active = true AND u_driver.role = 'truckUser'
-      LEFT JOIN trips tr ON tr.truck_id = t.id AND tr.ended_at IS NULL
+      LEFT JOIN trips tr ON tr.truck_id = t.id AND tr.status IN ('ASSIGNED', 'IN_PROGRESS')
       LEFT JOIN truck_locations tl ON tl.truck_id = t.id
       ${whereClause}
       ORDER BY t.plate_number
@@ -433,7 +433,7 @@ export class TrackingService implements OnModuleInit {
     const tripRows = await this.sql(
       `SELECT id, origin, destination, cargo_type, notes, started_at
        FROM trips
-       WHERE truck_id = $1 AND ended_at IS NULL
+       WHERE truck_id = $1 AND status IN ('ASSIGNED', 'IN_PROGRESS')
        ORDER BY started_at DESC LIMIT 1`,
       [targetTruckId],
     );

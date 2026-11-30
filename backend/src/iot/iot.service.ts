@@ -87,7 +87,6 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
       await sql`ALTER TABLE trip_telemetry_history ADD COLUMN IF NOT EXISTS model_type VARCHAR(50);`;
       await sql`ALTER TABLE trips ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'IN_PROGRESS';`;
       await sql`ALTER TABLE trips ADD COLUMN IF NOT EXISTS assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;`;
-      await sql`UPDATE trips SET status = CASE WHEN ended_at IS NULL THEN 'IN_PROGRESS' ELSE 'COMPLETED' END WHERE status IS NULL OR (ended_at IS NOT NULL AND status IN ('ASSIGNED', 'IN_PROGRESS'));`;
       await sql`
         CREATE TABLE IF NOT EXISTS iot_devices (
           device_id VARCHAR(50) PRIMARY KEY,
@@ -118,9 +117,9 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
     try {
       const activeTrucks = await sql`
         SELECT t.id, t.plate_number, t.type, t.target_temp_c, t.iot_connection_number,
-          (SELECT tr.cargo_type FROM trips tr WHERE tr.truck_id = t.id AND tr.ended_at IS NULL ORDER BY tr.started_at DESC LIMIT 1) AS cargo_type
+          (SELECT tr.cargo_type FROM trips tr WHERE tr.truck_id = t.id AND tr.status IN ('ASSIGNED', 'IN_PROGRESS') ORDER BY tr.started_at DESC LIMIT 1) AS cargo_type
         FROM trucks t
-        INNER JOIN trips tr ON tr.truck_id = t.id AND tr.ended_at IS NULL
+        INNER JOIN trips tr ON tr.truck_id = t.id AND tr.status IN ('ASSIGNED', 'IN_PROGRESS')
         WHERE t.active = true;
       `;
 
@@ -415,7 +414,7 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
 
     try {
       const activeTrip = await sql`
-        SELECT id FROM trips WHERE truck_id = ${truckId}::uuid AND ended_at IS NULL LIMIT 1;
+        SELECT id FROM trips WHERE truck_id = ${truckId}::uuid AND status IN ('ASSIGNED', 'IN_PROGRESS') LIMIT 1;
       `;
       const tripId = activeTrip.length > 0 ? activeTrip[0].id : null;
 
