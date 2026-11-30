@@ -172,32 +172,34 @@ export class AdminService {
           values: [truckId, driverId],
         },
         {
-          text: `SELECT CASE WHEN EXISTS (
+          text: `SELECT EXISTS (
+                   SELECT 1 FROM trucks t JOIN users u ON u.owner_id=t.owner_id
+                   WHERE t.id=$1 AND t.active AND u.id=$2 AND u.role='truckUser' AND u.active
+                 ) AS valid`,
+          values: [truckId, driverId],
+        },
+        {
+          text: `SELECT 1 / CASE WHEN EXISTS (
                    SELECT 1 FROM trips tr
                    WHERE (tr.user_id = $1 OR tr.truck_id = $2)
                      AND tr.status IN ('ASSIGNED', 'IN_PROGRESS')
-                 ) THEN 'active_trip_conflict'::integer ELSE 1 END AS available`,
+                 ) AND EXISTS (
+                   SELECT 1 FROM trucks t JOIN users u ON u.owner_id=t.owner_id
+                   WHERE t.id=$2 AND t.active AND u.id=$1 AND u.role='truckUser' AND u.active
+                 ) THEN 0 ELSE 1 END AS available`,
           values: [driverId, truckId],
         },
-        {
-          text: `SELECT 1 / CASE WHEN COUNT(*) > 0 THEN 1 ELSE 0 END AS valid
-                 FROM trucks t INNER JOIN users u ON u.owner_id = t.owner_id
-                 WHERE t.id = $1 AND t.active = true
-                   AND u.id = $2 AND u.role = 'truckUser' AND u.active = true`,
-          values: [truckId, driverId],
-        },
-        { text: `UPDATE users SET truck_id = NULL WHERE truck_id = $1 AND id <> $2`, values: [truckId, driverId] },
+        { text: `UPDATE users SET truck_id = NULL WHERE truck_id = $1 AND id <> $2
+                   AND EXISTS (SELECT 1 FROM trucks WHERE id=$1 AND active=true)`, values: [truckId, driverId] },
         {
           text: `UPDATE users SET truck_id = $1
                  WHERE id = $2 AND role = 'truckUser' AND active = true
+                   AND EXISTS (SELECT 1 FROM trucks WHERE id=$1 AND owner_id=users.owner_id AND active=true)
                  RETURNING id, name, email, truck_id`,
           values: [truckId, driverId],
         },
       ]);
     } catch (error: any) {
-      if (error?.code === '22P02' && error?.message?.includes('active_trip_conflict')) {
-        throw new ConflictException('The driver or truck is committed to an assigned or in-progress trip.');
-      }
       if (error?.code === '22012') throw new ConflictException('The driver or truck is committed to an assigned or in-progress trip.');
       throw error;
     }
