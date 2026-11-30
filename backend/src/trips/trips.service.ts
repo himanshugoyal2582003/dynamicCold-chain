@@ -251,24 +251,32 @@ export class TripsService {
 
   async completeTrip(userId: string, truckId: string | null | undefined, tripId: string) {
     if (!truckId) throw new ForbiddenException('No truck is assigned to your account.');
-    const results = await this.neon.runTransaction([{
-      text: `WITH completed AS (
-               UPDATE trips SET status = 'COMPLETED', ended_at = NOW()
-               WHERE id = $1::uuid AND user_id = $2::uuid AND truck_id = $3::uuid AND status = 'IN_PROGRESS'
-               RETURNING *
-             ), updated_truck AS (
-               UPDATE trucks SET status = 'available' WHERE id = $3::uuid
-                 AND EXISTS (SELECT 1 FROM completed)
-                 AND NOT EXISTS (SELECT 1 FROM trips active WHERE active.truck_id = $3::uuid
-                   AND active.id <> $1::uuid AND active.status IN ('ASSIGNED','IN_PROGRESS'))
-             ), audit AS (
-               INSERT INTO activity_log (actor_id, action, entity, entity_id, details)
-               SELECT $2::uuid, 'TRIP_COMPLETED', 'TRIP', id,
-                 jsonb_build_object('truck_id', truck_id, 'completed_at', ended_at) FROM completed
-             ) SELECT * FROM completed`,
-      values: [tripId, userId, truckId],
-    }]);
-    const row = results[0]?.[0];
+    const results = await this.neon.runTransaction([
+      {
+        text: `SELECT id FROM trucks WHERE id = $1::uuid FOR UPDATE`,
+        values: [truckId],
+      },
+      {
+        text: `WITH completed AS (
+                 UPDATE trips SET status = 'COMPLETED', ended_at = clock_timestamp()
+                 WHERE id = $1::uuid AND user_id = $2::uuid AND truck_id = $3::uuid AND status = 'IN_PROGRESS'
+                 RETURNING *
+               ), audit AS (
+                 INSERT INTO activity_log (actor_id, action, entity, entity_id, details)
+                 SELECT $2::uuid, 'TRIP_COMPLETED', 'TRIP', id,
+                   jsonb_build_object('truck_id', truck_id, 'completed_at', ended_at) FROM completed
+               ) SELECT * FROM completed`,
+        values: [tripId, userId, truckId],
+      },
+      {
+        text: `UPDATE trucks SET status = 'available' WHERE id = $1::uuid AND status = 'on_trip'
+                 AND EXISTS (SELECT 1 FROM trips WHERE id = $2::uuid AND user_id = $3::uuid AND status = 'COMPLETED')
+                 AND NOT EXISTS (SELECT 1 FROM trips active WHERE active.truck_id = $1::uuid
+                   AND active.id <> $2::uuid AND active.status IN ('ASSIGNED','IN_PROGRESS'))`,
+        values: [truckId, tripId, userId],
+      },
+    ]);
+    const row = results[1]?.[0];
     if (!row) throw new ConflictException('Only your in-progress trip can be completed.');
     const trip = await this.getTripById(row.id, 'truckUser', userId);
     this.gateway.broadcastTripUpdate(trip, 'trip:completed');
