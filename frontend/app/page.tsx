@@ -125,12 +125,13 @@ export default function HomePage() {
                 Explore 4,934 Warehouses
               </a>
               <a
-                href="http://localhost:3001"
+                href="https://coldchain-iots.netlify.app/"
                 target="_blank"
                 rel="noreferrer"
-                className="px-5 py-3 text-sm text-slate hover:text-ink transition-colors duration-200"
+                className="inline-flex items-center gap-2 px-5 py-3 border border-hairline text-sm text-ink hover:border-gold hover:text-gold transition-colors duration-200 rounded font-medium"
               >
-                IoT Hardware Portal &rarr;
+                Open IoT Portal
+                <ArrowRight className="w-4 h-4" />
               </a>
             </div>
           </div>
@@ -207,7 +208,7 @@ export default function HomePage() {
             </p>
           </div>
           <a
-            href="http://localhost:3001"
+            href="https://coldchain-iots.netlify.app/"
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-ink text-paper hover:bg-gold transition-colors rounded text-sm font-medium shrink-0"
@@ -358,7 +359,7 @@ export default function HomePage() {
             <p className="font-semibold text-ink uppercase tracking-wider">Portals</p>
             <div className="flex flex-col space-y-1.5">
               <Link href="/login" className="hover:text-ink">Control Portal Sign In</Link>
-              <a href="http://localhost:3001" target="_blank" rel="noreferrer" className="hover:text-ink">
+              <a href="https://coldchain-iots.netlify.app/" target="_blank" rel="noreferrer" className="hover:text-ink">
                 IoT Hardware Simulator
               </a>
               <span className="flex items-center gap-2 pt-1">
