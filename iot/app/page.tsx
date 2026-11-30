@@ -8,7 +8,7 @@ export default function IoTPortalPage() {
   const [summary, setSummary] = useState<any>({ totalDevices: 0, onlineCount: 0, warningCount: 0, avgTemp: '0.0' });
   const [loading, setLoading] = useState(true);
   const [autoStream, setAutoStream] = useState(true);
-  const [streamIntervalMs, setStreamIntervalMs] = useState(4000);
+  const [streamIntervalMs] = useState(15000);
   const [logs, setLogs] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -20,6 +20,7 @@ export default function IoTPortalPage() {
 
   const autoStreamRef = useRef(autoStream);
   autoStreamRef.current = autoStream;
+  const broadcastInFlightRef = useRef(false);
 
   const appendLog = (msg: string) => {
     const time = new Date().toLocaleTimeString();
@@ -69,6 +70,8 @@ export default function IoTPortalPage() {
 
   // Broadcast all online devices
   const handleBroadcastAll = async () => {
+    if (broadcastInFlightRef.current) return;
+    broadcastInFlightRef.current = true;
     try {
       const res = await fetch('/api/stream', {
         method: 'POST',
@@ -83,6 +86,8 @@ export default function IoTPortalPage() {
       }
     } catch (e: any) {
       appendLog(`Broadcast error: ${e.message}`);
+    } finally {
+      broadcastInFlightRef.current = false;
     }
   };
 

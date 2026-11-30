@@ -17,6 +17,15 @@ import { extractJwtToken } from '../middlewares/auth.middleware';
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  private cookieOptions() {
+    const isProd = process.env.NODE_ENV === 'production';
+    return {
+      secure: isProd,
+      sameSite: (isProd ? 'none' : 'lax') as 'none' | 'lax',
+      path: '/',
+    };
+  }
+
   @Post('login')
   @HttpCode(200)
   async login(
@@ -24,21 +33,18 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const { token, user } = await this.authService.login(body.email, body.password);
+    const cookieOptions = this.cookieOptions();
 
     // 1. Secure httpOnly Cookie
     res.cookie('coldchain_token', token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      ...cookieOptions,
       maxAge: 8 * 60 * 60 * 1000, // 8 hours
-      path: '/',
     });
     res.cookie('coldchain_csrf', randomBytes(32).toString('hex'), {
       httpOnly: false,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      ...cookieOptions,
       maxAge: 8 * 60 * 60 * 1000,
-      path: '/',
     });
 
     return { success: true, user };
@@ -47,8 +53,9 @@ export class AuthController {
   @Post('logout')
   @HttpCode(200)
   logout(@Res({ passthrough: true }) res: Response) {
-    res.clearCookie('coldchain_token', { path: '/' });
-    res.clearCookie('coldchain_csrf', { path: '/' });
+    const cookieOptions = this.cookieOptions();
+    res.clearCookie('coldchain_token', cookieOptions);
+    res.clearCookie('coldchain_csrf', cookieOptions);
     return { success: true, message: 'Logged out.' };
   }
 

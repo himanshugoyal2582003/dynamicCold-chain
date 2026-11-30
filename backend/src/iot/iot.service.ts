@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { NeonService } from '../neon/neon.service';
 import { MaintenanceService, ReportedSensor } from '../maintenance/maintenance.service';
+import { getAiMlBaseUrl, getAiMlServiceToken } from '../utils/ai-ml-config';
 
 export interface EnrichedIoTTelemetry {
   maintenance_sensor?: ReportedSensor;
@@ -142,8 +143,8 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
             readingAge < 30000
           ) continue;
 
-          const baseUrl = process.env.AI_ML_API_URL || 'http://localhost:8000';
-          const aiServiceToken = process.env.AIML_SERVICE_TOKEN || process.env.AI_ML_SERVICE_TOKEN || '';
+          const baseUrl = getAiMlBaseUrl();
+          const aiServiceToken = getAiMlServiceToken();
           const targetTemp = truck.target_temp_c == null ? 4 : Number(truck.target_temp_c);
           const params = new URLSearchParams({ target_temp: String(targetTemp) });
           const productType = truck.cargo_type || truck.type;
@@ -614,8 +615,8 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
     // Call AI/ML insurance pricing engine
     let aiResponse: any = null;
     try {
-      const baseUrl = process.env.AI_ML_API_URL || 'http://localhost:8000';
-      const aiServiceToken = process.env.AIML_SERVICE_TOKEN || process.env.AI_ML_SERVICE_TOKEN || '';
+      const baseUrl = getAiMlBaseUrl();
+      const aiServiceToken = getAiMlServiceToken();
       const res = await fetch(`${baseUrl}/api/predict/insurance`, {
         method: 'POST',
         headers: {
@@ -637,9 +638,12 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
       });
       if (res.ok) {
         aiResponse = await res.json();
+      } else {
+        this.logger.warn(`AI Insurance service returned HTTP ${res.status}`);
       }
     } catch (e: any) {
-      this.logger.warn(`AI Insurance service call failed: ${e.message}`);
+      const causeCode = e?.cause?.code;
+      this.logger.warn(`AI Insurance service call failed${causeCode ? ` (${causeCode})` : ''}: ${e.message}`);
     }
 
     if (!aiResponse) {
