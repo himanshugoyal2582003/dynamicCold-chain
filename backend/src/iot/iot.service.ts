@@ -19,9 +19,9 @@ export interface EnrichedIoTTelemetry {
   battery: number;
   door_open: boolean;
   gps: {
-    lat: number;
-    lng: number;
-    speed_kmh: number;
+    lat: number | null;
+    lng: number | null;
+    speed_kmh: number | null;
   };
   status: string;
   spoilage_risk: number;
@@ -62,6 +62,7 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     await this.ensureIotColumn();
+    await this.loadPersistedBindings();
     this.tripTelemetryTimer = setInterval(() => {
       void this.captureActiveTripTelemetry();
     }, 5000);
@@ -175,9 +176,9 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
             battery: 100,
             door_open: Boolean(sample.door_open),
             gps: {
-              lat: Number(sample.gps_coordinates?.lat) || 19.076,
-              lng: Number(sample.gps_coordinates?.lng) || 72.8777,
-              speed_kmh: Number(sample.gps_coordinates?.speed_kmh) || 0,
+              lat: sample.gps_coordinates?.lat == null ? null : Number(sample.gps_coordinates.lat),
+              lng: sample.gps_coordinates?.lng == null ? null : Number(sample.gps_coordinates.lng),
+              speed_kmh: sample.gps_coordinates?.speed_kmh == null ? null : Number(sample.gps_coordinates.speed_kmh),
             },
             status: 'online',
             spoilage_risk: Number(sample.anomaly_score) || 0.04,
@@ -251,6 +252,18 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
         await sql`ALTER TABLE trip_telemetry_history ADD COLUMN IF NOT EXISTS predicted_insurance_price NUMERIC(8,2);`;
         await sql`ALTER TABLE trip_telemetry_history ADD COLUMN IF NOT EXISTS insurance_risk_score NUMERIC(5,2);`;
         await sql`ALTER TABLE trip_telemetry_history ADD COLUMN IF NOT EXISTS model_type VARCHAR(50);`;
+        await sql`
+          CREATE TABLE IF NOT EXISTS truck_latest_telemetry (
+            truck_id UUID PRIMARY KEY REFERENCES trucks(id) ON DELETE CASCADE,
+            device_id VARCHAR(50),
+            connection_number VARCHAR(50) NOT NULL,
+            source VARCHAR(20) NOT NULL CHECK (source IN ('sensor', 'fallback')),
+            telemetry_at TIMESTAMPTZ NOT NULL,
+            received_at TIMESTAMPTZ NOT NULL,
+            payload JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+        `;
 
         // Load initial bindings
         const rows = await sql`
@@ -265,6 +278,29 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
           }
         }
         this.logger.log(`[DB] Loaded ${rows.length} persisted device-to-truck pairings`);
+
+        const latestRows = await sql`
+          SELECT l.truck_id, l.device_id, l.connection_number, l.source,
+                 l.telemetry_at, l.received_at, l.payload, t.iot_connection_number
+          FROM truck_latest_telemetry l
+          JOIN trucks t ON t.id = l.truck_id AND t.active = true;
+        `;
+        for (const row of latestRows) {
+          const connection = String(row.connection_number || '').trim().toUpperCase();
+          const currentConnection = String(row.iot_connection_number || '').trim().toUpperCase();
+          const syntheticConnection = `SIM-${row.truck_id}`.toUpperCase();
+          if (!connection || (currentConnection ? currentConnection !== connection : connection !== syntheticConnection)) continue;
+          const payload = (typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload) as EnrichedIoTTelemetry;
+          payload.truck_id = row.truck_id;
+          payload.device_id = row.device_id;
+          payload.connection_number = connection;
+          payload.source = row.source;
+          payload.timestamp = new Date(row.telemetry_at).toISOString();
+          payload.received_at = new Date(row.received_at).toISOString();
+          this.telemetryByTruckId.set(row.truck_id, payload);
+          this.telemetryByConnection.set(connection, payload);
+        }
+        this.logger.log(`[DB] Restored ${latestRows.length} latest telemetry records`);
       }
     } catch (e: any) {
       this.logger.error(`Could not load persisted IoT bindings. Apply the database migrations before starting the API: ${e.message}`);
@@ -367,6 +403,7 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
 
     if (boundTruckId) {
       payload.truck_id = boundTruckId;
+      if (sql) await this.persistLatestTelemetry(sql, boundTruckId, payload);
       this.telemetryByTruckId.set(boundTruckId, payload);
       if (source === 'sensor') {
         this.truckToConnection.set(boundTruckId, conn);
@@ -436,8 +473,8 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
         ) VALUES (
           ${tripId}, ${truckId}::uuid, ${p.device_id}, ${p.connection_number},
           ${p.temperature}, ${p.target_temp}, ${p.humidity}, ${p.battery},
-          ${p.door_open}, ${p.gps?.lat || 19.0760}, ${p.gps?.lng || 72.8777},
-          ${p.gps?.speed_kmh || 45.0}, ${p.spoilage_risk}, ${p.spoilage_risk_level},
+          ${p.door_open}, ${p.gps?.lat ?? null}, ${p.gps?.lng ?? null},
+          ${p.gps?.speed_kmh ?? null}, ${p.spoilage_risk}, ${p.spoilage_risk_level},
           ${p.shelf_life_remaining_hours}, ${p.quality_retention_pct},
           ${p.good_env_rsl_hours ?? null}, ${p.bad_env_rsl_hours ?? null},
           ${p.environment_condition ?? null},
@@ -452,6 +489,30 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`[DB] Telemetry snapshot INSERT failed: ${e.message}`);
       throw e;
     }
+  }
+
+  private async persistLatestTelemetry(sql: any, truckId: string, payload: EnrichedIoTTelemetry) {
+    const telemetryTime = Date.parse(payload.timestamp);
+    const receivedTime = Date.parse(payload.received_at || '');
+    if (!Number.isFinite(telemetryTime) || !Number.isFinite(receivedTime)) return;
+    await sql`
+      INSERT INTO truck_latest_telemetry (
+        truck_id, device_id, connection_number, source, telemetry_at, received_at, payload, updated_at
+      ) VALUES (
+        ${truckId}::uuid, ${payload.device_id}, ${payload.connection_number}, ${payload.source || 'sensor'},
+        ${new Date(telemetryTime).toISOString()}, ${new Date(receivedTime).toISOString()},
+        ${JSON.stringify(payload)}::jsonb, CURRENT_TIMESTAMP
+      )
+      ON CONFLICT (truck_id) DO UPDATE SET
+        device_id = EXCLUDED.device_id,
+        connection_number = EXCLUDED.connection_number,
+        source = EXCLUDED.source,
+        telemetry_at = EXCLUDED.telemetry_at,
+        received_at = EXCLUDED.received_at,
+        payload = EXCLUDED.payload,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE EXCLUDED.telemetry_at >= truck_latest_telemetry.telemetry_at;
+    `;
   }
 
   // Retrieve 1-minute LSTM telemetry & insurance logs across all trucks (Admin)

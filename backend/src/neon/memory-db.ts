@@ -109,6 +109,17 @@ export async function createInMemoryPostgres() {
       recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS truck_latest_telemetry (
+      truck_id UUID PRIMARY KEY,
+      device_id VARCHAR(50),
+      connection_number VARCHAR(50) NOT NULL,
+      source VARCHAR(20) NOT NULL,
+      telemetry_at TIMESTAMPTZ NOT NULL,
+      received_at TIMESTAMPTZ NOT NULL,
+      payload JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS truck_locations (
       truck_id UUID PRIMARY KEY,
       latitude NUMERIC(10,7) NOT NULL,
