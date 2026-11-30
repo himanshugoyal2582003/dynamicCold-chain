@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, ForbiddenException, Logger } from '@nestjs/common';
 import { NeonService } from '../neon/neon.service';
 
 @Injectable()
@@ -119,6 +119,14 @@ export class OwnerService {
                    AND u.id = $3 AND u.role = 'truckUser' AND u.active = true`,
           values: [truckId, ownerId, driverId],
         },
+        {
+          text: `SELECT CASE WHEN EXISTS (
+                   SELECT 1 FROM trips tr
+                   WHERE (tr.user_id = $1 OR tr.truck_id = $2)
+                     AND tr.status IN ('ASSIGNED', 'IN_PROGRESS')
+                 ) THEN 'active_trip_conflict'::integer ELSE 1 END AS available`,
+          values: [driverId, truckId],
+        },
         { text: `UPDATE users SET truck_id = NULL WHERE truck_id = $1 AND id <> $2`, values: [truckId, driverId] },
         {
           text: `UPDATE users SET truck_id = $1
@@ -128,10 +136,13 @@ export class OwnerService {
         },
       ]);
     } catch (error: any) {
+      if (error?.code === '22P02' && error?.message?.includes('active_trip_conflict')) {
+        throw new ConflictException('The driver or truck is committed to an assigned or in-progress trip.');
+      }
       if (error?.code === '22012') throw new ForbiddenException('Truck or active fleet driver is invalid for this assignment.');
       throw error;
     }
-    const assigned = results[3]?.[0];
+    const assigned = results[4]?.[0];
     if (!assigned) throw new ForbiddenException('Truck or active fleet driver is invalid for this assignment.');
     return { success: true, driver: assigned };
   }
