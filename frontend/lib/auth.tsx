@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useRef, useCallback, ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
-import { apiFetch } from './api-client';
+import { apiFetch, hasCsrfCookie } from './api-client';
 export { apiFetch } from './api-client';
 
 // Inactivity timeout: 15 minutes of idle time
@@ -101,6 +101,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Fetch initial profile
   async function fetchMe() {
+    if (!hasCsrfCookie()) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
+
     try {
       const data = await apiFetch('/api/auth/me', { redirectOnUnauthorized: false });
       if (!data?.user) throw new Error('Profile endpoint returned no user.');

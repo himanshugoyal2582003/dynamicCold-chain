@@ -21,7 +21,9 @@ export class ApiResponseError extends Error {
   }
 }
 
-const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+const API = process.env.NODE_ENV === 'production'
+  ? ''
+  : process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 type ParsedResponseBody =
   | { kind: 'empty' }
   | { kind: 'json'; value: unknown }
@@ -33,6 +35,10 @@ function csrfToken(): string | undefined {
     .split('; ')
     .find((cookie) => cookie.startsWith('coldchain_csrf='))
     ?.split('=')[1];
+}
+
+export function hasCsrfCookie(): boolean {
+  return Boolean(csrfToken());
 }
 
 function safeExcerpt(body: string): string | undefined {
