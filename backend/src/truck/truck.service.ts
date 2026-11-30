@@ -28,7 +28,9 @@ export class TruckService {
        LIMIT 1`,
       [driverId],
     );
-    if (!rows.length) return null;
+    // Keep the response JSON-shaped even if the user row is missing or inactive.
+    // Nest serializes a bare null as an empty 200 response, which clients cannot parse.
+    if (!rows.length) return { driver: null, truck: null };
     const row = rows[0];
     const driver = {
       id: row.assignment_driver_id,

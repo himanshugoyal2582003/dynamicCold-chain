@@ -191,6 +191,12 @@ export default function TruckPanel() {
   // ─────────────────────────────────────────────────────────────────────────────
   // Telemetry fetch
   const fetchTelemetry = useCallback(async () => {
+    if (!truck) {
+      setTelemetryData(null);
+      setTelemetryError('');
+      setTelemetryLoading(false);
+      return;
+    }
     setTelemetryLoading(true);
     setTelemetryError('');
     try {
@@ -207,31 +213,36 @@ export default function TruckPanel() {
     } finally {
       setTelemetryLoading(false);
     }
-  }, []);
+  }, [truck]);
 
   const fetchAll = useCallback(async (showLoading = true) => {
     if (showLoading) setFetching(true);
     setLoadError('');
     try {
-      const [t, at, iss] = await Promise.all([
-        apiFetch('/api/truck/my-truck').catch((e: any) => {
-          // If 403 "No truck assigned", treat as null (not logged out)
-          if (e.message?.includes('No truck assigned') || e.message?.includes('assigned')) {
-            return null;
-          }
-          throw e;
-        }),
-        apiFetch('/api/truck/assigned-trip').catch(() => null),
-        apiFetch('/api/truck/issues').catch(() => []),
-      ]);
+      const t = await apiFetch('/api/truck/my-truck');
       const resolvedTruck = t && typeof t === 'object' && 'truck' in t ? t.truck : t;
       setTruck(resolvedTruck || null);
+      if (!resolvedTruck) {
+        setActiveTrip(null);
+        setIssuesList([]);
+        setTelemetryData(null);
+        setTelemetryError('');
+        return;
+      }
+
+      const [at, iss] = await Promise.all([
+        apiFetch('/api/truck/active-trip').catch(() => null),
+        apiFetch('/api/truck/issues').catch((e: any) => {
+          if (e?.status === 403 || e?.statusCode === 403) return [];
+          throw e;
+        }),
+      ]);
       if (iss != null && !Array.isArray(iss)) throw new Error('GET /api/truck/issues returned an invalid issue response.');
       const resolvedTrip = at && typeof at === 'object' && 'trip' in at ? at.trip : at;
       setActiveTrip(resolvedTrip || null);
       setIssuesList(Array.isArray(iss) ? iss : []);
-      if (resolvedTruck) setTempInput(String(resolvedTruck.target_temp_c));
-      if (resolvedTruck) await fetchTelemetry();
+      setTempInput(String(resolvedTruck.target_temp_c));
+      await fetchTelemetry();
     } catch (e: any) {
       setLoadError(e?.message || 'Could not load your assigned truck.');
     } finally {
@@ -242,14 +253,14 @@ export default function TruckPanel() {
   useEffect(() => {
     if (user?.role === 'truckUser') {
       fetchAll();
-      const telemetryTimer = setInterval(() => fetchTelemetry(), 4000);
+      const telemetryTimer = truck ? setInterval(() => fetchTelemetry(), 4000) : undefined;
       const timer = setInterval(() => fetchAll(false), 30000);
       return () => {
-        clearInterval(telemetryTimer);
+        if (telemetryTimer) clearInterval(telemetryTimer);
         clearInterval(timer);
       };
     }
-  }, [user, fetchAll, fetchTelemetry]);
+  }, [user, truck, fetchAll, fetchTelemetry]);
 
   useEffect(() => {
     if (user?.role !== 'truckUser') return;
