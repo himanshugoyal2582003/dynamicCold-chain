@@ -12,14 +12,14 @@ export class UpdateLocationDto {
     const lat = Number(body.latitude);
     const lon = Number(body.longitude);
 
-    if (body.latitude === undefined || body.latitude === null || isNaN(lat)) {
+    if (body.latitude === undefined || body.latitude === null || !Number.isFinite(lat)) {
       return { dto, error: 'latitude is required and must be a number' };
     }
     if (lat < -90 || lat > 90) {
       return { dto, error: 'latitude must be between -90 and 90' };
     }
 
-    if (body.longitude === undefined || body.longitude === null || isNaN(lon)) {
+    if (body.longitude === undefined || body.longitude === null || !Number.isFinite(lon)) {
       return { dto, error: 'longitude is required and must be a number' };
     }
     if (lon < -180 || lon > 180) {

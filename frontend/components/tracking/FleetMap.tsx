@@ -19,6 +19,7 @@ export interface MapTruck {
   iot_last_seen?: string | null;
   iot_battery?: number | null;
   last_seen?: string | null;
+  stale_seconds?: number | null;
   location?: {
     latitude: number;
     longitude: number;

@@ -96,10 +96,13 @@ export default function AdminGlobalTrackingPage() {
     socketRef.current = socket;
 
     socket.on('location:update', (payload: any) => {
+      if (payload.latitude == null || payload.longitude == null) return;
       const latitude = Number(payload.latitude);
       const longitude = Number(payload.longitude);
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
         || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return;
+      const receivedAt = payload.received_at ? new Date(payload.received_at) : null;
+      const ageMs = receivedAt && Number.isFinite(receivedAt.getTime()) ? Date.now() - receivedAt.getTime() : Infinity;
       setTrucks((prev) =>
         prev.map((t) => {
           if (t.truck_id === payload.truckId) {
@@ -112,10 +115,11 @@ export default function AdminGlobalTrackingPage() {
                 speed_kmh: payload.speed_kmh,
                 heading: payload.heading,
                 recorded_at: payload.recorded_at || new Date().toISOString(),
-                received_at: new Date().toISOString(),
+                received_at: receivedAt?.toISOString() || null,
               },
-              gps_status: 'live',
-              last_seen: new Date().toISOString(),
+              gps_status: ageMs >= 0 && ageMs <= 300_000 ? 'live' : 'stale',
+              last_seen: receivedAt?.toISOString() || null,
+              stale_seconds: Number.isFinite(ageMs) ? Math.floor(ageMs / 1000) : null,
             };
           }
           return t;
@@ -350,11 +354,11 @@ export default function AdminGlobalTrackingPage() {
                           <span
                             className="text-[10px] font-bold px-2 py-0.5 rounded uppercase"
                             style={{
-                              background: t.gps_status === 'live' ? '#DDEEE8' : '#F7F6F3',
-                              color: t.gps_status === 'live' ? '#2E7D5B' : '#5B6470',
+                              background: t.gps_status === 'live' ? '#DDEEE8' : t.gps_status === 'stale' ? '#FFF2D8' : '#F7F6F3',
+                              color: t.gps_status === 'live' ? '#2E7D5B' : t.gps_status === 'stale' ? '#8A5A00' : '#5B6470',
                             }}
                           >
-                            {t.gps_status === 'live' ? 'Live' : 'Offline'}
+                            {t.gps_status === 'live' ? 'GPS Live' : t.gps_status === 'stale' ? 'GPS Stale' : 'GPS Unavailable'}
                           </span>
                         </div>
                       </div>

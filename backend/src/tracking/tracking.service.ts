@@ -49,6 +49,25 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
   return R * c;
 }
 
+function hasValidCoordinates(latitude: unknown, longitude: unknown): boolean {
+  const lat = Number(latitude);
+  const lon = Number(longitude);
+  return latitude !== null && latitude !== undefined && longitude !== null && longitude !== undefined &&
+    Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+}
+
+function getGpsFreshness(receivedAt: unknown, now: Date) {
+  const received = receivedAt ? new Date(receivedAt as string | number | Date) : null;
+  const ageMs = received && Number.isFinite(received.getTime()) ? now.getTime() - received.getTime() : null;
+  const staleSeconds = ageMs === null ? null : Math.floor(ageMs / 1000);
+  const fresh = staleSeconds !== null && staleSeconds >= 0 && staleSeconds <= 300;
+  return {
+    received: ageMs === null ? null : received,
+    staleSeconds,
+    fresh,
+  };
+}
+
 @Injectable()
 export class TrackingService implements OnModuleInit {
   private readonly logger = new Logger(TrackingService.name);
@@ -261,17 +280,11 @@ export class TrackingService implements OnModuleInit {
     const now = new Date();
 
     return rows.map((row: any) => {
-      const lastSeen = row.received_at ? new Date(row.received_at) : null;
-      const staleSecs = lastSeen ? Math.floor((now.getTime() - lastSeen.getTime()) / 1000) : null;
-
-      let gpsStatus: 'live' | 'stale' | 'no_data';
-      if (!lastSeen || row.latitude === null || row.latitude === undefined) {
-        gpsStatus = 'no_data';
-      } else if (staleSecs !== null && staleSecs <= 300) {
-        gpsStatus = 'live';
-      } else {
-        gpsStatus = 'stale';
-      }
+      const freshness = getGpsFreshness(row.received_at, now);
+      const validLocation = hasValidCoordinates(row.latitude, row.longitude);
+      const gpsStatus: 'live' | 'stale' | 'no_data' = !validLocation
+        ? 'no_data'
+        : freshness.fresh ? 'live' : 'stale';
 
       return {
         truck_id: row.truck_id,
@@ -305,7 +318,7 @@ export class TrackingService implements OnModuleInit {
           }
           : null,
         location:
-          row.latitude !== null && row.latitude !== undefined
+          validLocation
             ? {
               latitude: Number(row.latitude),
               longitude: Number(row.longitude),
@@ -317,8 +330,8 @@ export class TrackingService implements OnModuleInit {
             }
             : null,
         gps_status: gpsStatus,
-        last_seen: lastSeen ? lastSeen.toISOString() : null,
-        stale_seconds: staleSecs,
+        last_seen: freshness.received?.toISOString() || null,
+        stale_seconds: freshness.staleSeconds,
       };
     });
   }
@@ -347,8 +360,8 @@ export class TrackingService implements OnModuleInit {
     if (!rows.length) throw new NotFoundException('Truck not found.');
     const row = rows[0];
     const now = new Date();
-    const lastSeen = row.received_at ? new Date(row.received_at) : null;
-    const staleSecs = lastSeen ? Math.floor((now.getTime() - lastSeen.getTime()) / 1000) : null;
+    const freshness = getGpsFreshness(row.received_at, now);
+    const validLocation = hasValidCoordinates(row.latitude, row.longitude);
 
     return {
       truck_id: row.truck_id,
@@ -357,7 +370,7 @@ export class TrackingService implements OnModuleInit {
       status: row.status,
       target_temp_c: Number(row.target_temp_c),
       location:
-        row.latitude !== null && row.latitude !== undefined
+        validLocation
           ? {
             latitude: Number(row.latitude),
             longitude: Number(row.longitude),
@@ -368,9 +381,9 @@ export class TrackingService implements OnModuleInit {
             received_at: row.received_at,
           }
           : null,
-      gps_status: !lastSeen ? 'no_data' : (staleSecs ?? 999) <= 300 ? 'live' : 'stale',
-      last_seen: lastSeen ? lastSeen.toISOString() : null,
-      stale_seconds: staleSecs,
+      gps_status: !validLocation ? 'no_data' : freshness.fresh ? 'live' : 'stale',
+      last_seen: freshness.received?.toISOString() || null,
+      stale_seconds: freshness.staleSeconds,
     };
   }
 

@@ -122,7 +122,14 @@ export function useShipmentRoute(truck: MapTruck | null): ShipmentRouteState {
   useEffect(() => {
     if (!route.destinationCoords || !route.coordinates.length) return;
     if (gpsStatus !== 'live') {
-      setRoute((previous) => ({ ...previous, status: 'Location unavailable', etaText: 'Location unavailable' }));
+      const message = gpsStatus === 'stale' ? 'GPS is stale' : 'GPS unavailable';
+      setRoute((previous) => ({
+        ...previous,
+        remainingCoordinates: [],
+        remainingDistanceKm: null,
+        status: message,
+        etaText: message,
+      }));
       return;
     }
     const current: [number, number] = [Number(latitude), Number(longitude)];
@@ -173,7 +180,7 @@ export function useShipmentRoute(truck: MapTruck | null): ShipmentRouteState {
   const currentSpeed = Number(speed);
   let etaText = currentRoute.etaText;
   if (!tripId || !origin || !destination) etaText = 'Shipment endpoints unavailable';
-  else if (gpsStatus !== 'live') etaText = 'Location unavailable';
+  else if (gpsStatus !== 'live') etaText = gpsStatus === 'stale' ? 'GPS stale' : 'GPS unavailable';
   else if (currentRoute.status === 'In Transit' && currentRoute.remainingDistanceKm !== null) {
     etaText = !Number.isFinite(currentSpeed) || currentSpeed <= 0
       ? 'Waiting for movement'

@@ -100,13 +100,21 @@ export default function TruckDetailsPanel({
           <span
             className="text-[10px] font-bold px-2 py-0.5 rounded uppercase"
             style={{
-              background: truck.gps_status === 'live' ? '#DDEEE8' : '#F7F6F3',
-              color: truck.gps_status === 'live' ? '#2E7D5B' : '#5B6470',
+              background: truck.gps_status === 'live' ? '#DDEEE8' : truck.gps_status === 'stale' ? '#FFF2D8' : '#F7F6F3',
+              color: truck.gps_status === 'live' ? '#2E7D5B' : truck.gps_status === 'stale' ? '#8A5A00' : '#5B6470',
             }}
           >
             {truck.gps_status === 'live' ? '● GPS Live' : '○ GPS Inactive'}
           </span>
         </div>
+
+        <p className="text-[10px] mb-2" style={{ color: truck.gps_status === 'stale' ? '#8A5A00' : 'var(--color-slate)' }}>
+          {truck.gps_status === 'live'
+            ? `Updated ${truck.stale_seconds ?? 0}s ago`
+            : truck.gps_status === 'stale'
+              ? `Showing last known position${truck.stale_seconds != null ? ` - ${Math.max(0, truck.stale_seconds)}s old` : ''}`
+              : 'No valid GPS coordinates available'}
+        </p>
 
         {loc ? (
           <div className="grid grid-cols-2 gap-2 text-xs">
