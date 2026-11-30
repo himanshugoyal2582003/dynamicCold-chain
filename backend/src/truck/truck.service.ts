@@ -54,10 +54,12 @@ export class TruckService {
     return rows[0] || null;
   }
 
-  async getActiveTrip(truckId: string) {
+  async getActiveTrip(driverId: string, truckId: string) {
     const rows = await this.sql(
-      `SELECT * FROM trips WHERE truck_id = $1 AND status IN ('ASSIGNED', 'IN_PROGRESS') ORDER BY started_at DESC NULLS LAST, assigned_at DESC LIMIT 1`,
-      [truckId],
+      `SELECT * FROM trips WHERE user_id = $1::uuid AND truck_id = $2::uuid
+         AND status IN ('ASSIGNED', 'IN_PROGRESS')
+       ORDER BY started_at DESC NULLS LAST, assigned_at DESC LIMIT 1`,
+      [driverId, truckId],
     );
     return rows[0] || null;
   }

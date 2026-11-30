@@ -8,14 +8,12 @@ import { TruckService } from './truck.service';
 function assertTruckUser(req: Request) {
   if (!req.user) throw new UnauthorizedException('Not authenticated.');
   if (req.user.role !== 'truckUser') throw new ForbiddenException('Truck User only.');
-  // truckId is now refreshed from DB by the auth middleware on every request
-  if (!req.user.truckId) throw new ForbiddenException('No truck assigned to your account. Ask your fleet owner to assign you a truck.');
   return { userId: req.user.sub, truckId: req.user.truckId };
 }
 
 function assertAssignedTruckUser(req: Request) {
   const user = assertTruckUser(req);
-  if (!user.truckId) throw new ForbiddenException('No active truck is assigned to your account.');
+  if (!user.truckId) throw new ForbiddenException('No truck assigned to your account. Ask your fleet owner to assign you a truck.');
   return { ...user, truckId: user.truckId };
 }
 
@@ -31,8 +29,8 @@ export class TruckController {
 
   @Get('active-trip')
   async getActiveTrip(@Req() req: Request) {
-    const { truckId } = assertTruckUser(req);
-    const trip = truckId ? await this.truckService.getActiveTrip(truckId) : null;
+    const { userId, truckId } = assertTruckUser(req);
+    const trip = truckId ? await this.truckService.getActiveTrip(userId, truckId) : null;
     return { success: true, trip };
   }
 
