@@ -55,6 +55,22 @@ export default function TruckDetail() {
 
   // AI Insurance Recalculation
   const [recalculatingInsurance, setRecalculatingInsurance] = useState(false);
+  const [aiSummary, setAiSummary] = useState('');
+  const [loadingAiSummary, setLoadingAiSummary] = useState(false);
+
+  async function handleGenerateAiSummary() {
+    if (!id || loadingAiSummary) return;
+    setLoadingAiSummary(true);
+    setError('');
+    try {
+      const res = await apiFetch(`/api/integrations/gemini/summary/${id}`, { method: 'POST' });
+      setAiSummary(res?.summary || '');
+    } catch (e: any) {
+      setError(e?.message || 'Failed to generate AI incident summary.');
+    } finally {
+      setLoadingAiSummary(false);
+    }
+  }
 
   // Live IoT telemetry
   const [iotTelemetry, setIotTelemetry] = useState<any>(null);
@@ -315,6 +331,18 @@ export default function TruckDetail() {
           {error && <ErrorAlert message={error} />}
           {success && <SuccessAlert message={success} />}
 
+          {aiSummary && (
+            <div className="card space-y-2 border" style={{ borderColor: 'var(--color-gold)', background: 'var(--color-ivory)' }}>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--color-gold)' }}>
+                  Gemini AI Incident &amp; Compliance Summary
+                </p>
+                <button onClick={() => setAiSummary('')} className="text-xs text-slate-500 hover:text-slate-800">Dismiss</button>
+              </div>
+              <p className="text-xs whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--color-ink)' }}>{aiSummary}</p>
+            </div>
+          )}
+
           {/* Top navigation header */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button onClick={() => router.push('/owner')} className="no-print btn-ghost text-xs flex items-center gap-1">
@@ -322,6 +350,13 @@ export default function TruckDetail() {
               <span>Back to Fleet Overview</span>
             </button>
             <div className="flex items-center gap-3">
+              <button
+                onClick={handleGenerateAiSummary}
+                disabled={loadingAiSummary}
+                className="no-print btn-ghost text-xs"
+              >
+                {loadingAiSummary ? 'Generating AI Summary…' : 'AI Incident Summary (Gemini)'}
+              </button>
               <button
                 onClick={() =>
                   openColdChainPdfReport({

@@ -74,6 +74,14 @@ export default function OwnerDashboard() {
   // Quick Truck Assignment state (driverId -> truckId)
   const [assigningDriverId, setAssigningDriverId] = useState<string | null>(null);
 
+  // Brevo, Stripe & Gemini integration state
+  const [payments, setPayments] = useState<any[]>([]);
+  const [payingTruckId, setPayingTruckId] = useState<string | null>(null);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [copilotQuestion, setCopilotQuestion] = useState('');
+  const [copilotAnswer, setCopilotAnswer] = useState('');
+  const [copilotLoading, setCopilotLoading] = useState(false);
+
   useEffect(() => {
     if (!loading && (!user || user.role !== 'owner')) router.replace('/login');
   }, [user, loading, router]);
@@ -81,14 +89,16 @@ export default function OwnerDashboard() {
   async function loadData() {
     setFetching(true);
     try {
-      const [trucksData, driversData, logsData] = await Promise.all([
+      const [trucksData, driversData, logsData, paymentsRes] = await Promise.all([
         apiFetch('/api/owner/trucks').catch(() => []),
         apiFetch('/api/owner/drivers').catch(() => []),
         apiFetch('/api/owner/lstm-logs').catch(() => []),
+        apiFetch('/api/integrations/stripe/payments').catch(() => ({ payments: [] })),
       ]);
       setTrucks(trucksData);
       setDrivers(driversData);
       setLstmLogs(Array.isArray(logsData) ? logsData : []);
+      setPayments(Array.isArray(paymentsRes?.payments) ? paymentsRes.payments : []);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -99,6 +109,23 @@ export default function OwnerDashboard() {
   useEffect(() => {
     if (user?.role === 'owner') {
       loadData();
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const sessionId = params.get('stripe_session_id');
+        if (sessionId) {
+          apiFetch('/api/integrations/stripe/verify', {
+            method: 'POST',
+            body: JSON.stringify({ sessionId }),
+          })
+            .then((res) => {
+              if (res?.paymentStatus === 'paid') {
+                setSuccess('Stripe insurance payment confirmed!');
+                loadData();
+              }
+            })
+            .catch(() => undefined);
+        }
+      }
     }
   }, [user]);
 
@@ -223,6 +250,56 @@ export default function OwnerDashboard() {
       setError(`Insurance calculation failed: ${err.message}`);
     } finally {
       setRecalculatingId(null);
+    }
+  }
+
+  async function handleStripePay(truckId: string) {
+    setPayingTruckId(truckId);
+    setError('');
+    try {
+      const res = await apiFetch('/api/integrations/stripe/checkout', {
+        method: 'POST',
+        body: JSON.stringify({ truckId }),
+      });
+      if (res?.checkoutUrl) {
+        window.location.assign(res.checkoutUrl);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Could not start Stripe Checkout.');
+    } finally {
+      setPayingTruckId(null);
+    }
+  }
+
+  async function handleSendFleetEmail() {
+    setSendingEmail(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await apiFetch('/api/integrations/brevo/fleet-summary', { method: 'POST' });
+      setSuccess(`Fleet & insurance summary emailed to ${res.recipient} via Brevo.`);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to send Brevo summary email.');
+    } finally {
+      setSendingEmail(false);
+    }
+  }
+
+  async function handleAskCopilot(e: React.FormEvent) {
+    e.preventDefault();
+    if (!copilotQuestion.trim() || copilotLoading) return;
+    setCopilotLoading(true);
+    setError('');
+    try {
+      const res = await apiFetch('/api/integrations/gemini/copilot', {
+        method: 'POST',
+        body: JSON.stringify({ question: copilotQuestion.trim() }),
+      });
+      setCopilotAnswer(res?.answer || 'No response.');
+    } catch (err: any) {
+      setError(err?.message || 'Gemini AI Copilot request failed.');
+    } finally {
+      setCopilotLoading(false);
     }
   }
 
@@ -418,6 +495,74 @@ export default function OwnerDashboard() {
               )}
             </div>
 
+            {/* Stripe Payment History & Gemini AI Cold-Chain Copilot */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="card space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Stripe Insurance Payment History</h3>
+                    <p className="text-xs text-slate-500">Monthly INR (₹) checkout sessions &amp; confirmation status.</p>
+                  </div>
+                  <span className="text-xs font-mono text-slate-500">{payments.length} payments</span>
+                </div>
+                {payments.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4">No Stripe insurance payments recorded yet. Click Pay on any truck above.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Truck</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Date</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.slice(0, 10).map((p) => (
+                          <tr key={p.id} className="text-xs">
+                            <td className="font-mono font-semibold">{p.plate_number || '—'}</td>
+                            <td className="font-mono tabular-nums">₹{Number(p.amount_inr).toFixed(2)}</td>
+                            <td>
+                              <span className={`px-2 py-0.5 rounded font-semibold uppercase text-[10px] ${
+                                p.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {p.status}
+                              </span>
+                            </td>
+                            <td className="font-mono">{new Date(p.paid_at || p.created_at).toLocaleDateString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="card space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Gemini AI Cold-Chain Copilot</h3>
+                  <p className="text-xs text-slate-500">Ask about LSTM spoilage alerts, rerouting, or why a truck&apos;s insurance rate changed.</p>
+                </div>
+                <form onSubmit={handleAskCopilot} className="flex gap-2">
+                  <input
+                    className="input-field text-xs flex-1"
+                    placeholder="e.g. Which truck has the highest spoilage risk or insurance surcharge?"
+                    value={copilotQuestion}
+                    onChange={(e) => setCopilotQuestion(e.target.value)}
+                  />
+                  <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
+                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                  </button>
+                </form>
+                {copilotAnswer && (
+                  <div className="p-3 rounded border text-xs whitespace-pre-wrap leading-relaxed" style={{ background: 'var(--color-ivory)', borderColor: 'var(--color-hairline)', color: 'var(--color-ink)' }}>
+                    {copilotAnswer}
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* Fleet Mobile Cards */}
             <div className="md:hidden space-y-3">
               {fetching ? <Spinner /> : filteredTrucks.length === 0 ? (
@@ -583,6 +728,74 @@ export default function OwnerDashboard() {
               )}
             </div>
 
+            {/* Stripe Payment History & Gemini AI Cold-Chain Copilot */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="card space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Stripe Insurance Payment History</h3>
+                    <p className="text-xs text-slate-500">Monthly INR (₹) checkout sessions &amp; confirmation status.</p>
+                  </div>
+                  <span className="text-xs font-mono text-slate-500">{payments.length} payments</span>
+                </div>
+                {payments.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4">No Stripe insurance payments recorded yet. Click Pay on any truck above.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Truck</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Date</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.slice(0, 10).map((p) => (
+                          <tr key={p.id} className="text-xs">
+                            <td className="font-mono font-semibold">{p.plate_number || '—'}</td>
+                            <td className="font-mono tabular-nums">₹{Number(p.amount_inr).toFixed(2)}</td>
+                            <td>
+                              <span className={`px-2 py-0.5 rounded font-semibold uppercase text-[10px] ${
+                                p.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {p.status}
+                              </span>
+                            </td>
+                            <td className="font-mono">{new Date(p.paid_at || p.created_at).toLocaleDateString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="card space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Gemini AI Cold-Chain Copilot</h3>
+                  <p className="text-xs text-slate-500">Ask about LSTM spoilage alerts, rerouting, or why a truck&apos;s insurance rate changed.</p>
+                </div>
+                <form onSubmit={handleAskCopilot} className="flex gap-2">
+                  <input
+                    className="input-field text-xs flex-1"
+                    placeholder="e.g. Which truck has the highest spoilage risk or insurance surcharge?"
+                    value={copilotQuestion}
+                    onChange={(e) => setCopilotQuestion(e.target.value)}
+                  />
+                  <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
+                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                  </button>
+                </form>
+                {copilotAnswer && (
+                  <div className="p-3 rounded border text-xs whitespace-pre-wrap leading-relaxed" style={{ background: 'var(--color-ivory)', borderColor: 'var(--color-hairline)', color: 'var(--color-ink)' }}>
+                    {copilotAnswer}
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* 1-Minute Neon DB LSTM Spoilage & Insurance Ledger */}
             <div className="card p-0 overflow-x-auto">
               <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -635,6 +848,74 @@ export default function OwnerDashboard() {
                 </table>
               )}
             </div>
+
+            {/* Stripe Payment History & Gemini AI Cold-Chain Copilot */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="card space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Stripe Insurance Payment History</h3>
+                    <p className="text-xs text-slate-500">Monthly INR (₹) checkout sessions &amp; confirmation status.</p>
+                  </div>
+                  <span className="text-xs font-mono text-slate-500">{payments.length} payments</span>
+                </div>
+                {payments.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4">No Stripe insurance payments recorded yet. Click Pay on any truck above.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Truck</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Date</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.slice(0, 10).map((p) => (
+                          <tr key={p.id} className="text-xs">
+                            <td className="font-mono font-semibold">{p.plate_number || '—'}</td>
+                            <td className="font-mono tabular-nums">₹{Number(p.amount_inr).toFixed(2)}</td>
+                            <td>
+                              <span className={`px-2 py-0.5 rounded font-semibold uppercase text-[10px] ${
+                                p.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {p.status}
+                              </span>
+                            </td>
+                            <td className="font-mono">{new Date(p.paid_at || p.created_at).toLocaleDateString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="card space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Gemini AI Cold-Chain Copilot</h3>
+                  <p className="text-xs text-slate-500">Ask about LSTM spoilage alerts, rerouting, or why a truck&apos;s insurance rate changed.</p>
+                </div>
+                <form onSubmit={handleAskCopilot} className="flex gap-2">
+                  <input
+                    className="input-field text-xs flex-1"
+                    placeholder="e.g. Which truck has the highest spoilage risk or insurance surcharge?"
+                    value={copilotQuestion}
+                    onChange={(e) => setCopilotQuestion(e.target.value)}
+                  />
+                  <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
+                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                  </button>
+                </form>
+                {copilotAnswer && (
+                  <div className="p-3 rounded border text-xs whitespace-pre-wrap leading-relaxed" style={{ background: 'var(--color-ivory)', borderColor: 'var(--color-hairline)', color: 'var(--color-ink)' }}>
+                    {copilotAnswer}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -684,6 +965,13 @@ export default function OwnerDashboard() {
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                 />
+                <button
+                  onClick={handleSendFleetEmail}
+                  disabled={sendingEmail}
+                  className="btn-ghost text-xs whitespace-nowrap"
+                >
+                  {sendingEmail ? 'Sending…' : 'Email Summary (Brevo)'}
+                </button>
                 <button
                   onClick={() =>
                     openColdChainPdfReport({
@@ -835,6 +1123,13 @@ export default function OwnerDashboard() {
                               >
                                 🖨️ Truck PDF
                               </button>
+                              <button
+                                disabled={payingTruckId === t.id}
+                                onClick={() => handleStripePay(t.id)}
+                                className="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-800 transition-all whitespace-nowrap"
+                              >
+                                {payingTruckId === t.id ? 'Redirecting…' : `Pay ₹${Math.round(Number(t.current_insurance_price ?? t.base_insurance_price ?? 450))}`}
+                              </button>
                               <Link
                                 href={`/owner/trucks/${t.id}`}
                                 className="btn-ghost text-xs whitespace-nowrap py-1 px-2"
@@ -849,6 +1144,74 @@ export default function OwnerDashboard() {
                   </tbody>
                 </table>
               )}
+            </div>
+
+            {/* Stripe Payment History & Gemini AI Cold-Chain Copilot */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="card space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Stripe Insurance Payment History</h3>
+                    <p className="text-xs text-slate-500">Monthly INR (₹) checkout sessions &amp; confirmation status.</p>
+                  </div>
+                  <span className="text-xs font-mono text-slate-500">{payments.length} payments</span>
+                </div>
+                {payments.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4">No Stripe insurance payments recorded yet. Click Pay on any truck above.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Truck</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Date</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.slice(0, 10).map((p) => (
+                          <tr key={p.id} className="text-xs">
+                            <td className="font-mono font-semibold">{p.plate_number || '—'}</td>
+                            <td className="font-mono tabular-nums">₹{Number(p.amount_inr).toFixed(2)}</td>
+                            <td>
+                              <span className={`px-2 py-0.5 rounded font-semibold uppercase text-[10px] ${
+                                p.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {p.status}
+                              </span>
+                            </td>
+                            <td className="font-mono">{new Date(p.paid_at || p.created_at).toLocaleDateString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="card space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Gemini AI Cold-Chain Copilot</h3>
+                  <p className="text-xs text-slate-500">Ask about LSTM spoilage alerts, rerouting, or why a truck&apos;s insurance rate changed.</p>
+                </div>
+                <form onSubmit={handleAskCopilot} className="flex gap-2">
+                  <input
+                    className="input-field text-xs flex-1"
+                    placeholder="e.g. Which truck has the highest spoilage risk or insurance surcharge?"
+                    value={copilotQuestion}
+                    onChange={(e) => setCopilotQuestion(e.target.value)}
+                  />
+                  <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
+                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                  </button>
+                </form>
+                {copilotAnswer && (
+                  <div className="p-3 rounded border text-xs whitespace-pre-wrap leading-relaxed" style={{ background: 'var(--color-ivory)', borderColor: 'var(--color-hairline)', color: 'var(--color-ink)' }}>
+                    {copilotAnswer}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* 1-Minute Neon DB LSTM Spoilage & Insurance Ledger */}
@@ -902,6 +1265,74 @@ export default function OwnerDashboard() {
                   </tbody>
                 </table>
               )}
+            </div>
+
+            {/* Stripe Payment History & Gemini AI Cold-Chain Copilot */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="card space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Stripe Insurance Payment History</h3>
+                    <p className="text-xs text-slate-500">Monthly INR (₹) checkout sessions &amp; confirmation status.</p>
+                  </div>
+                  <span className="text-xs font-mono text-slate-500">{payments.length} payments</span>
+                </div>
+                {payments.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4">No Stripe insurance payments recorded yet. Click Pay on any truck above.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Truck</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Date</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.slice(0, 10).map((p) => (
+                          <tr key={p.id} className="text-xs">
+                            <td className="font-mono font-semibold">{p.plate_number || '—'}</td>
+                            <td className="font-mono tabular-nums">₹{Number(p.amount_inr).toFixed(2)}</td>
+                            <td>
+                              <span className={`px-2 py-0.5 rounded font-semibold uppercase text-[10px] ${
+                                p.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {p.status}
+                              </span>
+                            </td>
+                            <td className="font-mono">{new Date(p.paid_at || p.created_at).toLocaleDateString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="card space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Gemini AI Cold-Chain Copilot</h3>
+                  <p className="text-xs text-slate-500">Ask about LSTM spoilage alerts, rerouting, or why a truck&apos;s insurance rate changed.</p>
+                </div>
+                <form onSubmit={handleAskCopilot} className="flex gap-2">
+                  <input
+                    className="input-field text-xs flex-1"
+                    placeholder="e.g. Which truck has the highest spoilage risk or insurance surcharge?"
+                    value={copilotQuestion}
+                    onChange={(e) => setCopilotQuestion(e.target.value)}
+                  />
+                  <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
+                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                  </button>
+                </form>
+                {copilotAnswer && (
+                  <div className="p-3 rounded border text-xs whitespace-pre-wrap leading-relaxed" style={{ background: 'var(--color-ivory)', borderColor: 'var(--color-hairline)', color: 'var(--color-ink)' }}>
+                    {copilotAnswer}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
