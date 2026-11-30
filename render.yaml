@@ -1,3 +1,9 @@
+envVarGroups:
+  - name: coldchain-telemetry-monitor
+    envVars:
+      - key: TELEMETRY_MONITOR_TOKEN
+        generateValue: true
+
 services:
   - type: web
     name: coldchain-backend
@@ -5,6 +11,7 @@ services:
     plan: starter
     rootDir: backend
     buildCommand: npm ci --include=dev && npm run build
+    preDeployCommand: npm run db:migrate
     startCommand: npm run start:prod
     healthCheckPath: /api/neon/health
     envVars:
@@ -24,6 +31,7 @@ services:
         sync: false
       - key: CORS_ORIGIN
         sync: false
+      - fromGroup: coldchain-telemetry-monitor
 
   - type: web
     name: coldchain-aiml
@@ -42,3 +50,4 @@ services:
         sync: false
       - key: IOT_INGEST_SECRET
         sync: false
+      - fromGroup: coldchain-telemetry-monitor
