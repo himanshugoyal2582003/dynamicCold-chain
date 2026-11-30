@@ -17,6 +17,10 @@ secrets.h
 # Build outputs
 dist/
 .next/
+.next*/
+frontend/.next*/
+*.pack
+*.pack.gz
 out/
 build/
 *.tsbuildinfo
