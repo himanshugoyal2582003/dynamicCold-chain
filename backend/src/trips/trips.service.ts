@@ -1,9 +1,10 @@
 import {
   BadRequestException, ConflictException, ForbiddenException, Injectable,
-  NotFoundException, ServiceUnavailableException,
+  NotFoundException, Optional, ServiceUnavailableException,
 } from '@nestjs/common';
 import { NeonService } from '../neon/neon.service';
 import { TrackingGateway } from '../tracking/tracking.gateway';
+import { BrevoService } from '../integrations/brevo.service';
 
 const TRIP_STATUSES = ['ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'];
 
@@ -18,7 +19,11 @@ interface FleetApproval {
 
 @Injectable()
 export class TripsService {
-  constructor(private readonly neon: NeonService, private readonly gateway: TrackingGateway) {}
+  constructor(
+    private readonly neon: NeonService,
+    private readonly gateway: TrackingGateway,
+    @Optional() private readonly brevoService?: BrevoService,
+  ) {}
 
   private get sql() {
     const sql = this.neon.getSql();
@@ -166,6 +171,16 @@ export class TripsService {
     if (!created) throw new ConflictException('The truck or driver is already committed to an active trip.');
     const trip = await this.getTripById(created.id, actor.role, actor.sub);
     this.gateway.broadcastTripUpdate(trip, 'trip:assigned');
+    if (trip?.driver_email) {
+      void this.brevoService?.sendTripAssignedEmail({
+        driverEmail: trip.driver_email,
+        driverName: trip.driver_name,
+        plateNumber: trip.plate_number,
+        origin: trip.origin,
+        destination: trip.destination,
+        cargoType: trip.cargo_type,
+      });
+    }
     return { success: true, trip };
   }
 

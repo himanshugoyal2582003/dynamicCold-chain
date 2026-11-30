@@ -1,12 +1,14 @@
-import { Injectable, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, ForbiddenException, BadRequestException, Optional } from '@nestjs/common';
 import { NeonService } from '../neon/neon.service';
 import { IotService } from '../iot/iot.service';
+import { BrevoService } from '../integrations/brevo.service';
 
 @Injectable()
 export class TruckService {
   constructor(
     private readonly neonService: NeonService,
     private readonly iotService: IotService,
+    @Optional() private readonly brevoService?: BrevoService,
   ) {}
 
   private get sql() {
@@ -83,6 +85,26 @@ export class TruckService {
       `INSERT INTO issues (truck_id, reported_by, description) VALUES ($1, $2, $3) RETURNING *`,
       [truckId, userId, description.trim()],
     );
+    if (this.brevoService?.isConfigured()) {
+      void this.sql(
+        `SELECT t.plate_number, owner.email AS owner_email, owner.name AS owner_name, drv.name AS driver_name
+         FROM trucks t
+         JOIN users owner ON owner.id = t.owner_id
+         LEFT JOIN users drv ON drv.id = $2
+         WHERE t.id = $1 LIMIT 1`,
+        [truckId, userId],
+      ).then((meta: any[]) => {
+        if (meta?.[0]?.owner_email) {
+          return this.brevoService!.sendIssueReportedEmail({
+            ownerEmail: meta[0].owner_email,
+            ownerName: meta[0].owner_name,
+            driverName: meta[0].driver_name,
+            plateNumber: meta[0].plate_number,
+            description: description.trim(),
+          });
+        }
+      }).catch(() => undefined);
+    }
     return rows[0];
   }
 

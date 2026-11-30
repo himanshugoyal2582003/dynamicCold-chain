@@ -9,6 +9,8 @@ import { TruckModule } from './truck/truck.module';
 import { IotModule } from './iot/iot.module';
 import { TrackingModule } from './tracking/tracking.module';
 import { TripsModule } from './trips/trips.module';
+import { IntegrationsModule } from './integrations/integrations.module';
+import { IntegrationsController } from './integrations/integrations.controller';
 import { AdminController } from './admin/admin.controller';
 import { OwnerController } from './owner/owner.controller';
 import { TruckController } from './truck/truck.controller';
@@ -52,6 +54,7 @@ import { InsuranceSignalsController } from './insurance-signals/insurance-signal
     MaintenanceModule,
     DigitalTwinModule,
     FleetModule,
+    IntegrationsModule,
   ],
 })
 export class AppModule implements NestModule {
@@ -80,6 +83,7 @@ export class AppModule implements NestModule {
         DigitalTwinController,
         FleetController,
         InsuranceSignalsController,
+        IntegrationsController,
         NeonController,
         { path: 'api/auth/me', method: RequestMethod.GET },
         { path: 'api/auth/logout', method: RequestMethod.POST },

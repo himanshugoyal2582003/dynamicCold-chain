@@ -1,5 +1,6 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { NeonService } from '../neon/neon.service';
+import { BrevoService } from '../integrations/brevo.service';
 import { MaintenanceService, ReportedSensor } from '../maintenance/maintenance.service';
 import { getAiMlBaseUrl, getAiMlServiceToken } from '../utils/ai-ml-config';
 
@@ -59,7 +60,11 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
   private readonly SNAPSHOT_INTERVAL_MS = 60 * 1000;
   private tripTelemetryTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly neonService: NeonService, private readonly maintenance: MaintenanceService) {}
+  constructor(
+    private readonly neonService: NeonService,
+    private readonly maintenance: MaintenanceService,
+    @Optional() private readonly brevoService?: BrevoService,
+  ) {}
 
   async onModuleInit() {
     await this.ensureIotColumn();
@@ -410,6 +415,26 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
         this.truckToConnection.set(boundTruckId, conn);
         this.connectionToTruck.set(conn, boundTruckId);
         void this.maintenance.recordSensor(boundTruckId, payload.device_id, conn, maintenanceSensor);
+        if (payload.spoilage_risk_level === 'CRITICAL' && sql && this.brevoService?.isConfigured()) {
+          void sql`
+            SELECT t.plate_number, u.email AS owner_email, u.name AS owner_name
+            FROM trucks t JOIN users u ON u.id = t.owner_id
+            WHERE t.id = ${boundTruckId}::uuid LIMIT 1;
+          `.then((rows: any[]) => {
+            if (rows?.[0]?.owner_email) {
+              return this.brevoService!.sendCriticalTempAlert({
+                ownerEmail: rows[0].owner_email,
+                ownerName: rows[0].owner_name,
+                truckId: boundTruckId,
+                plateNumber: rows[0].plate_number || payload.plate_number || conn,
+                temperature: Number(payload.temperature),
+                targetTemp: Number(payload.target_temp),
+                riskLevel: payload.spoilage_risk_level,
+                recommendation: payload.route_recommendation,
+              });
+            }
+          }).catch(() => undefined);
+        }
       }
 
     // Persist only real reported coordinates and speed. Missing telemetry stays
