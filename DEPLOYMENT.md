@@ -76,7 +76,7 @@ Create **two separate Vercel projects** from the same GitHub repository (configs
 - **Root Directory**: `iot`
 - **Framework Preset**: Next.js
 - **Build Command**: `npm run build`
-- **Environment Variables**:
+- **Environment Variables**:  
   - `AIML_API_URL` = `https://coldchain-aiml.onrender.com/api/iot/process`
   - `BACKEND_API_URL` = `https://coldchain-backend.onrender.com`
   - `AIML_SERVICE_TOKEN` = *(same secret as `coldchain-aiml`)*
