@@ -20,10 +20,12 @@ dist/
 .next/
 .next*/
 frontend/.next*/
+apps/
 *.pack
 *.pack.gz
 out/
 build/
+!window/build/
 *.tsbuildinfo
 
 # Python

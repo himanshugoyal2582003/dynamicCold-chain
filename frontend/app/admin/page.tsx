@@ -1,21 +1,41 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useAuth } from '@/lib/auth';
+import Link from 'next/link';
+import { useAuth, apiFetch } from '@/lib/auth';
 import { useRouter } from 'next/navigation';
 import DashboardLayout from '@/components/layout/DashboardLayout';
 import { MetricCard, Spinner, ErrorAlert } from '@/components/ui/shared';
-import { apiFetch } from '@/lib/auth';
+import {
+  ArrowUpRight,
+  Building2,
+  ClipboardList,
+  MapPin,
+  Route,
+  Shield,
+  Truck,
+  User,
+} from 'lucide-react';
 
 const NAV = [
-  { href: '/admin', label: 'Overview', icon: '◈' },
-  { href: '/admin/tracking', label: 'Global Map', icon: '📍' },
-  { href: '/admin/trips', label: 'Trips', icon: '🛣️' },
-  { href: '/admin/owners', label: 'Owners', icon: '🏢' },
-  { href: '/admin/trucks', label: 'Trucks', icon: '🚛' },
-  { href: '/admin/insurance', label: 'LSTM Insurance', icon: '🛡️' },
-  { href: '/admin/users', label: 'Drivers', icon: '👤' },
-  { href: '/admin/activity', label: 'Activity Log', icon: '📋' },
+  { href: '/admin', label: 'Overview' },
+  { href: '/admin/tracking', label: 'Global Map' },
+  { href: '/admin/trips', label: 'Trips' },
+  { href: '/admin/owners', label: 'Owners' },
+  { href: '/admin/trucks', label: 'Trucks' },
+  { href: '/admin/insurance', label: 'LSTM Insurance' },
+  { href: '/admin/users', label: 'Drivers' },
+  { href: '/admin/activity', label: 'Activity Log' },
+];
+
+const QUICK_LINKS = [
+  { href: '/admin/tracking', label: 'Global Map', desc: 'Live fleet telemetry & GPS', Icon: MapPin },
+  { href: '/admin/trips', label: 'Trips', desc: 'Dispatch & active routes', Icon: Route },
+  { href: '/admin/owners', label: 'Owners', desc: 'Fleet operator accounts', Icon: Building2 },
+  { href: '/admin/trucks', label: 'Trucks', desc: 'Vehicles & IoT sensors', Icon: Truck },
+  { href: '/admin/insurance', label: 'LSTM Insurance', desc: 'Dynamic risk pricing', Icon: Shield },
+  { href: '/admin/users', label: 'Drivers', desc: 'Driver assignments', Icon: User },
+  { href: '/admin/activity', label: 'Activity Log', desc: 'Audit trail & events', Icon: ClipboardList },
 ];
 
 export default function AdminDashboard() {
@@ -49,35 +69,67 @@ export default function AdminDashboard() {
       ) : metrics ? (
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <MetricCard label="Total Owners" value={metrics.total_owners} icon="🏢" accent="var(--color-gold)" />
-            <MetricCard label="Total Trucks" value={metrics.total_trucks} icon="🚛" accent="var(--status-on-trip)" />
-            <MetricCard label="Active Drivers" value={metrics.active_drivers} icon="👤" accent="var(--status-available)" />
-            <MetricCard label="Trucks on Trip" value={metrics.trucks_on_trip} icon="🛣️" accent="var(--status-maintenance)" />
+            <MetricCard
+              label="Total Owners"
+              value={metrics.total_owners}
+              icon={<Building2 className="w-5 h-5" strokeWidth={1.8} />}
+              accent="var(--color-gold)"
+            />
+            <MetricCard
+              label="Total Trucks"
+              value={metrics.total_trucks}
+              icon={<Truck className="w-5 h-5" strokeWidth={1.8} />}
+              accent="var(--status-on-trip)"
+            />
+            <MetricCard
+              label="Active Drivers"
+              value={metrics.active_drivers}
+              icon={<User className="w-5 h-5" strokeWidth={1.8} />}
+              accent="var(--status-available)"
+            />
+            <MetricCard
+              label="Trucks on Trip"
+              value={metrics.trucks_on_trip}
+              icon={<Route className="w-5 h-5" strokeWidth={1.8} />}
+              accent="var(--status-maintenance)"
+            />
           </div>
 
           <div className="card">
-            <h2 className="text-sm font-semibold mb-4" style={{ color: 'var(--color-ink)' }}>
-              Quick Navigation
-            </h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {NAV.slice(1).map(item => (
-                <a
-                  key={item.href}
-                  href={item.href}
-                  className="flex flex-col items-center gap-2 p-4 rounded border text-center text-sm transition-colors"
-                  style={{ borderColor: 'var(--color-hairline)', color: 'var(--color-ink)' }}
-                  onMouseEnter={e => {
-                    (e.currentTarget as HTMLElement).style.borderColor = 'var(--color-gold)';
-                    (e.currentTarget as HTMLElement).style.color = 'var(--color-gold)';
-                  }}
-                  onMouseLeave={e => {
-                    (e.currentTarget as HTMLElement).style.borderColor = 'var(--color-hairline)';
-                    (e.currentTarget as HTMLElement).style.color = 'var(--color-ink)';
-                  }}
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-sm font-semibold tracking-tight" style={{ color: 'var(--color-ink)' }}>
+                Quick Navigation
+              </h2>
+              <span className="text-xs uppercase tracking-wider" style={{ color: 'var(--color-slate)' }}>
+                Operations
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {QUICK_LINKS.map(({ href, label, desc, Icon }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  className="group flex items-start justify-between gap-3 p-4 rounded-lg border transition-colors hover:border-[var(--color-gold)]"
+                  style={{ borderColor: 'var(--color-hairline)', background: 'var(--color-paper)' }}
                 >
-                  <span className="text-2xl">{item.icon}</span>
-                  <span className="font-medium">{item.label}</span>
-                </a>
+                  <div className="flex items-start gap-3">
+                    <div
+                      className="w-9 h-9 rounded-md flex items-center justify-center flex-shrink-0"
+                      style={{ background: 'var(--color-ivory)', color: 'var(--color-gold)' }}
+                    >
+                      <Icon className="w-4 h-4" strokeWidth={1.8} />
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium group-hover:text-[var(--color-gold)] transition-colors" style={{ color: 'var(--color-ink)' }}>
+                        {label}
+                      </p>
+                      <p className="text-xs mt-0.5" style={{ color: 'var(--color-slate)' }}>
+                        {desc}
+                      </p>
+                    </div>
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 flex-shrink-0 opacity-40 group-hover:opacity-100 transition-opacity" style={{ color: 'var(--color-gold)' }} />
+                </Link>
               ))}
             </div>
           </div>

@@ -1,4 +1,5 @@
 import { ReactNode } from 'react';
+import { Inbox } from 'lucide-react';
 
 interface BadgeProps {
   status: string;
@@ -35,7 +36,7 @@ export function StatusBadge({ status }: BadgeProps) {
 interface MetricCardProps {
   label: string;
   value: number | string;
-  icon: string;
+  icon: ReactNode;
   accent?: string;
 }
 
@@ -43,7 +44,7 @@ export function MetricCard({ label, value, icon, accent }: MetricCardProps) {
   return (
     <div className="card flex items-start gap-4">
       <div
-        className="w-10 h-10 rounded flex items-center justify-center text-lg flex-shrink-0"
+        className="w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0"
         style={{ background: accent ? `${accent}18` : 'var(--color-ivory)', color: accent || 'var(--color-gold)' }}
       >
         {icon}
@@ -71,10 +72,12 @@ export function Spinner() {
   );
 }
 
-export function EmptyState({ message, icon = '📭' }: { message: string; icon?: string }) {
+export function EmptyState({ message, icon }: { message: string; icon?: ReactNode }) {
   return (
     <div className="text-center py-16">
-      <div className="text-4xl mb-3">{icon}</div>
+      <div className="flex justify-center mb-3" style={{ color: 'var(--color-slate)' }}>
+        {icon ?? <Inbox className="w-8 h-8 opacity-60" strokeWidth={1.5} />}
+      </div>
       <p className="text-sm" style={{ color: 'var(--color-slate)' }}>{message}</p>
     </div>
   );

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import * as Location from 'expo-location';
-import { api, getApiBaseUrl, MobileUser, saveApiBaseUrl } from '../lib/api';
+import { api, API_PRESETS, getApiBaseUrl, MobileUser, saveApiBaseUrl } from '../lib/api';
 import { useSession } from '../lib/session';
 
 type Tab = 'home' | 'fleet' | 'drivers' | 'trips' | 'more';
@@ -121,7 +121,10 @@ export default function HomeScreen() {
 
   return <View style={styles.screen}>
     <View style={styles.header}>
-      <View><Text style={styles.headerKicker}>COLDCHAIN · {roleLabel[user.role].toUpperCase()}</Text><Text style={styles.headerTitle}>{title}</Text></View>
+      <View style={styles.headerBrand}>
+        <Image source={require('../../assets/icon.png')} style={styles.headerLogo} />
+        <View><Text style={styles.headerKicker}>COLDCHAIN · {roleLabel[user.role].toUpperCase()}</Text><Text style={styles.headerTitle}>{title}</Text></View>
+      </View>
       <Pressable style={styles.avatar} onPress={() => setTab('more')}><Text style={styles.avatarText}>{name.slice(0, 1).toUpperCase()}</Text></Pressable>
     </View>
     {error ? <Pressable onPress={() => setError('')} style={styles.errorBanner}><Text style={styles.errorText}>{error}  ×</Text></Pressable> : null}
@@ -132,7 +135,9 @@ export default function HomeScreen() {
       {tab === 'trips' && <TripsTab user={user} data={data} draft={draft} setDraft={setDraft} mutate={mutate} saving={saving} tracking={sharingLocation} startTracking={startLocationSharing} stopTracking={stopLocationSharing} />}
       {tab === 'more' && <View>
         <Card><Text style={styles.sectionTitle}>Your account</Text><Text style={styles.personName}>{user.name}</Text><Text style={styles.muted}>{user.email}</Text><Badge label={roleLabel[user.role]} /></Card>
-        <Card><Text style={styles.sectionTitle}>Backend connection</Text><Text style={styles.muted}>Set the API address reachable from this phone. For an Android emulator, use http://10.0.2.2:4000.</Text><TextInput style={styles.input} value={apiUrl} onChangeText={setApiUrl} autoCapitalize="none" placeholder="https://your-api.example.com" /><Action disabled={savingUrl} label={savingUrl ? 'Saving…' : 'Save API address'} onPress={async () => { setSavingUrl(true); try { await saveApiBaseUrl(apiUrl); Alert.alert('Saved', 'Backend address updated.'); await load(true); } catch (e: any) { Alert.alert('Invalid address', e.message); } finally { setSavingUrl(false); } }} /></Card>
+        <Card><Text style={styles.sectionTitle}>Backend connection</Text><Text style={styles.muted}>Switch between localhost and the live Render server, or enter a custom URL.</Text>
+          <View style={styles.presetRow}>{API_PRESETS.map(preset => <Pressable key={preset.url} onPress={() => setApiUrl(preset.url)} style={[styles.presetChip, apiUrl === preset.url && styles.presetChipActive]}><Text style={[styles.presetText, apiUrl === preset.url && styles.presetTextActive]}>{preset.label}</Text></Pressable>)}</View>
+          <TextInput style={styles.input} value={apiUrl} onChangeText={setApiUrl} autoCapitalize="none" placeholder="https://dynamiccold-chain.onrender.com" /><Action disabled={savingUrl} label={savingUrl ? 'Saving…' : 'Save API address'} onPress={async () => { setSavingUrl(true); try { await saveApiBaseUrl(apiUrl); Alert.alert('Saved', 'Backend address updated.'); await load(true); } catch (e: any) { Alert.alert('Invalid address', e.message); } finally { setSavingUrl(false); } }} /></Card>
         <Card><Text style={styles.sectionTitle}>Location sharing</Text><Text style={styles.muted}>Driver location is shared only while this app is open and sharing is enabled.</Text><Text style={styles.muted}>Sharing is {sharingLocation ? 'on' : 'off'}.</Text></Card>
         <Action danger label="Sign out" onPress={async () => { stopLocationSharing(); await logout(); router.replace('/login'); }} />
         <Text style={styles.version}>ColdChain Mobile · Expo</Text>
@@ -253,7 +258,7 @@ const tabLabels: Record<Tab, string> = { home: 'Overview', fleet: 'Fleet', drive
 const tabIcons: Record<Tab, string> = { home: '⌂', fleet: '▤', drivers: '♙', trips: '⇢', more: '•••' };
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.paper }, center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  header: { paddingHorizontal: 21, paddingTop: 58, paddingBottom: 14, backgroundColor: palette.paper, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, headerKicker: { color: '#78857B', fontWeight: '800', letterSpacing: 1.4, fontSize: 9 }, headerTitle: { color: palette.ink, fontSize: 25, fontWeight: '800', marginTop: 4 }, avatar: { width: 41, height: 41, borderRadius: 14, backgroundColor: palette.ink, alignItems: 'center', justifyContent: 'center' }, avatarText: { color: palette.gold, fontSize: 17, fontWeight: '800' },
+  header: { paddingHorizontal: 21, paddingTop: 58, paddingBottom: 14, backgroundColor: palette.paper, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, headerBrand: { flexDirection: 'row', alignItems: 'center', gap: 12 }, headerLogo: { width: 36, height: 36, borderRadius: 10 }, headerKicker: { color: '#78857B', fontWeight: '800', letterSpacing: 1.4, fontSize: 9 }, headerTitle: { color: palette.ink, fontSize: 25, fontWeight: '800', marginTop: 2 }, avatar: { width: 41, height: 41, borderRadius: 14, backgroundColor: palette.ink, alignItems: 'center', justifyContent: 'center' }, avatarText: { color: palette.gold, fontSize: 17, fontWeight: '800' },
   content: { flex: 1 }, contentInner: { paddingHorizontal: 17, paddingBottom: 24 }, errorBanner: { marginHorizontal: 16, marginBottom: 8, backgroundColor: '#FBE9E6', padding: 11, borderRadius: 10 }, errorText: { color: palette.red, fontSize: 12 },
   greeting: { fontSize: 23, color: palette.ink, fontWeight: '800', marginTop: 8 }, muted: { color: palette.muted, fontSize: 13, lineHeight: 19, marginTop: 5 }, mutedSmall: { color: palette.muted, fontSize: 11, marginTop: 4 }, statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginVertical: 17 }, stat: { width: '48%', flexGrow: 1, minHeight: 86, borderRadius: 14, backgroundColor: palette.white, borderColor: palette.line, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 15 }, statValue: { color: palette.ink, fontSize: 25, fontWeight: '800' }, statLabel: { color: palette.muted, fontSize: 11, marginTop: 4 },
   card: { backgroundColor: palette.white, borderWidth: 1, borderColor: palette.line, borderRadius: 16, padding: 16, marginTop: 13 }, sectionTitle: { color: palette.ink, fontSize: 15, fontWeight: '800', marginBottom: 10 }, personName: { fontSize: 19, fontWeight: '800', color: palette.ink, marginTop: 5 }, bigValue: { color: palette.ink, fontSize: 24, fontWeight: '900', marginTop: 4 }, badge: { backgroundColor: '#EEF2E8', borderRadius: 99, paddingHorizontal: 9, paddingVertical: 5, alignSelf: 'flex-start', marginTop: 8 }, badgeText: { color: '#47634E', fontWeight: '800', fontSize: 9, textTransform: 'uppercase', letterSpacing: 0.4 },
@@ -261,4 +266,5 @@ const styles = StyleSheet.create({
   fieldWrap: { marginTop: 12 }, fieldLabel: { color: palette.muted, fontSize: 9, letterSpacing: 1.1, fontWeight: '800', marginBottom: 6 }, input: { minHeight: 45, borderWidth: 1, borderColor: palette.line, backgroundColor: '#FBFCFA', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11, color: palette.ink, fontSize: 13 }, multiline: { minHeight: 76, textAlignVertical: 'top' }, selectText: { color: palette.ink, fontSize: 13, paddingRight: 50 }, placeholder: { color: '#9AA19C', fontSize: 13 }, selectHint: { position: 'absolute', right: 12, top: 14, color: palette.green, fontWeight: '900', fontSize: 8, letterSpacing: 0.7 },
   action: { backgroundColor: palette.ink, borderRadius: 11, paddingVertical: 13, alignItems: 'center', marginTop: 12 }, actionText: { color: '#fff', fontSize: 12, fontWeight: '800' }, actionSecondary: { backgroundColor: '#EEF2E8' }, actionTextSecondary: { color: palette.ink }, actionDanger: { backgroundColor: '#FBE9E6' }, actionTextDanger: { color: palette.red },
   tabBar: { flexDirection: 'row', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: palette.line, paddingBottom: 19, paddingTop: 8 }, tabButton: { flex: 1, alignItems: 'center', paddingVertical: 3 }, tabIcon: { fontSize: 18, color: '#9AA19C', fontWeight: '800' }, tabLabel: { color: '#8C968E', fontSize: 9, marginTop: 2 }, tabActive: { color: palette.ink, fontWeight: '900' }, version: { textAlign: 'center', color: '#A1AAA3', fontSize: 10, marginTop: 22 },
+  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10, marginBottom: 10 }, presetChip: { borderWidth: 1, borderColor: palette.line, backgroundColor: '#FBFCFA', borderRadius: 99, paddingHorizontal: 11, paddingVertical: 6 }, presetChipActive: { backgroundColor: palette.ink, borderColor: palette.ink }, presetText: { fontSize: 11, fontWeight: '700', color: palette.muted }, presetTextActive: { color: '#fff' },
 });

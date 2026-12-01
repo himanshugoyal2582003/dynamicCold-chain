@@ -4,6 +4,7 @@ import { useAuth } from '@/lib/auth';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ReactNode } from 'react';
+import BrandLogo from '@/components/ui/BrandLogo';
 import {
   AlertTriangle,
   Activity,
@@ -25,7 +26,7 @@ import {
 interface NavItem {
   href: string;
   label: string;
-  icon: string;
+  icon?: ReactNode;
 }
 
 function renderNavIcon(item: NavItem, className: string) {
@@ -99,14 +100,16 @@ export default function DashboardLayout({ children, navItems: baseNavItems, titl
         }}
       >
         {/* Logo */}
-        <div className="p-6 border-b" style={{ borderColor: 'var(--color-hairline)' }}>
-          <div className="flex items-center gap-2 mb-1">
-            <div className="w-3 h-3 rounded-sm" style={{ background: 'var(--color-gold)' }} />
-            <span className="text-xs font-semibold tracking-widest uppercase" style={{ color: 'var(--color-ink)' }}>
-              COLDCHAIN
-            </span>
+        <div className="p-5 border-b" style={{ borderColor: 'var(--color-hairline)' }}>
+          <div className="flex items-center gap-3">
+            <BrandLogo size={28} />
+            <div>
+              <span className="block text-xs font-semibold tracking-widest uppercase" style={{ color: 'var(--color-ink)' }}>
+                COLDCHAIN
+              </span>
+              <p className="text-[11px] mt-0.5" style={{ color: 'var(--color-slate)' }}>{roleLabel}</p>
+            </div>
           </div>
-          <p className="text-xs ml-5" style={{ color: 'var(--color-slate)' }}>{roleLabel}</p>
         </div>
 
         {/* Nav */}

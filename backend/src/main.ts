@@ -21,7 +21,7 @@ async function bootstrap() {
 
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
-  const rawOrigins = process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:3001';
+  const rawOrigins = process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:3001,http://localhost:8081,https://coldchaintruck.netlify.app,https://coldchain-iots.netlify.app';
   const allowedOrigins = rawOrigins.split(',').map((o) => o.trim()).filter(Boolean);
 
   app.enableCors({
@@ -29,13 +29,13 @@ async function bootstrap() {
       if (!origin) return callback(null, true);
       if (
         allowedOrigins.includes(origin) ||
-        (!isProd && /^http:\/\/(localhost|127\.0\.0\.1):(3000|3001|3002)$/.test(origin))
+        (!isProd && /^http:\/\/(localhost|127\.0\.0\.1):(3000|3001|3002|8081)$/.test(origin))
       ) {
         return callback(null, true);
       }
       return callback(new Error(`Origin ${origin} not allowed by CORS`));
     },
-    allowedHeaders: ['Content-Type', 'X-CSRF-Token'],
+    allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Authorization'],
     credentials: true,
   });
 
