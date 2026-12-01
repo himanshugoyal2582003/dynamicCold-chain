@@ -14,18 +14,18 @@ const CARGO_TYPES = ['Dairy', 'Vaccines', 'Frozen Seafood', 'Fresh Produce', 'Ph
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
 const adminNav = [
-  { href: '/admin', label: 'Overview', icon: '◈' },
-  { href: '/admin/tracking', label: 'Global Map', icon: '📍' },
-  { href: '/admin/trips', label: 'Trips', icon: '🛣️' },
-  { href: '/admin/owners', label: 'Owners', icon: '🏢' },
-  { href: '/admin/trucks', label: 'Trucks', icon: '🚛' },
-  { href: '/admin/users', label: 'Drivers', icon: '👤' },
-  { href: '/admin/activity', label: 'Activity Log', icon: '📋' },
+  { href: '/admin', label: 'Overview' },
+  { href: '/admin/tracking', label: 'Global Map' },
+  { href: '/admin/trips', label: 'Trips' },
+  { href: '/admin/owners', label: 'Owners' },
+  { href: '/admin/trucks', label: 'Trucks' },
+  { href: '/admin/users', label: 'Drivers' },
+  { href: '/admin/activity', label: 'Activity Log' },
 ];
 const ownerNav = [
-  { href: '/owner', label: 'My Fleet', icon: '🚛' },
-  { href: '/owner/trips', label: 'Trip Management', icon: '🛣️' },
-  { href: '/owner/drivers', label: 'Drivers', icon: '👤' },
+  { href: '/owner', label: 'My Fleet' },
+  { href: '/owner/trips', label: 'Trip Management' },
+  { href: '/owner/drivers', label: 'Drivers' },
 ];
 
 export default function TripManagement({ role }: { role: Role }) {

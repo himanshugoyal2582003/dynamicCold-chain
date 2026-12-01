@@ -91,6 +91,7 @@ async function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: 'ColdChain',
+    icon: path.join(__dirname, 'build', 'icon.png'),
     backgroundColor: '#f6f7f5',
     autoHideMenuBar: true,
     webPreferences: {

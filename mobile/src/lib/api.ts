@@ -6,6 +6,12 @@ declare const process: { env: { EXPO_PUBLIC_API_URL?: string } };
 const TOKEN_KEY = 'coldchain_mobile_token';
 const API_KEY = 'coldchain_mobile_api_url';
 
+export const API_PRESETS = [
+  { label: 'Production (Render)', url: 'https://dynamiccold-chain.onrender.com' },
+  { label: 'Localhost', url: 'http://localhost:4000' },
+  { label: 'Android Emulator', url: 'http://10.0.2.2:4000' },
+] as const;
+
 async function getItem(key: string): Promise<string | null> {
   if (Platform.OS === 'web') {
     return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;

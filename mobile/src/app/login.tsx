@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Link, router } from 'expo-router';
 import { MobileUser } from '../lib/api';
 import { useSession } from '../lib/session';
@@ -21,7 +21,7 @@ export default function LoginScreen() {
   }
   return <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-      <View style={styles.brandMark}><Text style={styles.brandIcon}>C</Text></View>
+      <Image source={require('../../assets/icon.png')} style={styles.brandLogo} />
       <Text style={styles.kicker}>COLDCHAIN FLEET</Text><Text style={styles.title}>Every shipment,{"\n"}at the right degree.</Text>
       <Text style={styles.subtitle}>Sign in to your fleet workspace.</Text>
       <View style={styles.roleRow}>{roles.map(item => <Pressable key={item.value} onPress={() => setRole(item.value)} style={[styles.role, role === item.value && styles.roleActive]}><Text style={[styles.roleText, role === item.value && styles.roleTextActive]}>{item.label}</Text></Pressable>)}</View>
@@ -36,7 +36,7 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: '#F6F7F5' }, scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 25, paddingVertical: 40 },
-  brandMark: { width: 48, height: 48, borderRadius: 15, backgroundColor: '#182420', alignItems: 'center', justifyContent: 'center', marginBottom: 20 }, brandIcon: { color: '#D7B36A', fontWeight: '900', fontSize: 25 },
+  brandLogo: { width: 52, height: 52, borderRadius: 14, marginBottom: 20 },
   kicker: { color: '#6F7E73', fontSize: 11, letterSpacing: 2, fontWeight: '800' }, title: { color: '#182420', fontSize: 32, fontWeight: '800', lineHeight: 39, marginTop: 10 }, subtitle: { color: '#758078', fontSize: 15, marginTop: 9, marginBottom: 25 },
   roleRow: { flexDirection: 'row', backgroundColor: '#EBEEEA', borderRadius: 13, padding: 4, marginBottom: 25 }, role: { flex: 1, paddingVertical: 11, alignItems: 'center', borderRadius: 10 }, roleActive: { backgroundColor: '#fff', shadowColor: '#182420', shadowOpacity: 0.08, shadowRadius: 8, elevation: 2 }, roleText: { color: '#79817B', fontSize: 13, fontWeight: '700' }, roleTextActive: { color: '#182420' },
   label: { color: '#6F7E73', fontSize: 10, letterSpacing: 1.3, fontWeight: '800', marginBottom: 8, marginTop: 13 }, input: { height: 52, backgroundColor: '#fff', borderColor: '#E1E5E0', borderWidth: 1, borderRadius: 12, paddingHorizontal: 15, fontSize: 15, color: '#182420' },
