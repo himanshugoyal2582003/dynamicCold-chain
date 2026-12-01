@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
 declare const process: { env: { EXPO_PUBLIC_API_URL?: string } };
@@ -5,18 +6,41 @@ declare const process: { env: { EXPO_PUBLIC_API_URL?: string } };
 const TOKEN_KEY = 'coldchain_mobile_token';
 const API_KEY = 'coldchain_mobile_api_url';
 
+async function getItem(key: string): Promise<string | null> {
+  if (Platform.OS === 'web') {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  }
+  return SecureStore.getItemAsync(key);
+}
+
+async function setItem(key: string, value: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+    return;
+  }
+  await SecureStore.setItemAsync(key, value);
+}
+
+async function deleteItem(key: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+    return;
+  }
+  await SecureStore.deleteItemAsync(key);
+}
+
 export type Role = 'admin' | 'owner' | 'truckUser';
 export type MobileUser = { sub: string; email: string; role: Role; name: string; truckId?: string | null; ownerId?: string | null };
 
 export async function getApiBaseUrl() {
-  const saved = await SecureStore.getItemAsync(API_KEY);
+  const saved = await getItem(API_KEY);
   return (saved || process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/+$/, '');
 }
 
 export async function saveApiBaseUrl(value: string) {
   const normalized = value.trim().replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(normalized)) throw new Error('Enter a full API URL beginning with http:// or https://');
-  await SecureStore.setItemAsync(API_KEY, normalized);
+  await setItem(API_KEY, normalized);
 }
 
 export async function api<T = any>(path: string, options: RequestInit = {}, token?: string | null): Promise<T> {
@@ -39,7 +63,7 @@ export async function api<T = any>(path: string, options: RequestInit = {}, toke
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!response.ok) {
-    if (response.status === 401) await SecureStore.deleteItemAsync(TOKEN_KEY);
+    if (response.status === 401) await deleteItem(TOKEN_KEY);
     const message = typeof data?.message === 'string' ? data.message : Array.isArray(data?.message) ? data.message.join(', ') : `Request failed (${response.status})`;
     throw new Error(message);
   }
@@ -47,14 +71,14 @@ export async function api<T = any>(path: string, options: RequestInit = {}, toke
 }
 
 export async function storeSession(token: string, user: MobileUser) {
-  await SecureStore.setItemAsync(TOKEN_KEY, token);
-  await SecureStore.setItemAsync('coldchain_mobile_user', JSON.stringify(user));
+  await setItem(TOKEN_KEY, token);
+  await setItem('coldchain_mobile_user', JSON.stringify(user));
 }
 
 export async function readSession(): Promise<{ token: string; user: MobileUser } | null> {
   const [token, rawUser] = await Promise.all([
-    SecureStore.getItemAsync(TOKEN_KEY),
-    SecureStore.getItemAsync('coldchain_mobile_user'),
+    getItem(TOKEN_KEY),
+    getItem('coldchain_mobile_user'),
   ]);
   if (!token || !rawUser) return null;
   try { return { token, user: JSON.parse(rawUser) as MobileUser }; }
@@ -62,5 +86,5 @@ export async function readSession(): Promise<{ token: string; user: MobileUser }
 }
 
 export async function clearSession() {
-  await Promise.all([SecureStore.deleteItemAsync(TOKEN_KEY), SecureStore.deleteItemAsync('coldchain_mobile_user')]);
+  await Promise.all([deleteItem(TOKEN_KEY), deleteItem('coldchain_mobile_user')]);
 }

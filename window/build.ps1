@@ -11,6 +11,10 @@ Push-Location $desktopDir
 try {
   npm.cmd run build
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $nextRuntimePackage = Join-Path $desktopDir 'release\win-unpacked\resources\frontend\node_modules\next\package.json'
+  if (-not (Test-Path -LiteralPath $nextRuntimePackage)) {
+    throw "The packaged Next.js runtime is missing: $nextRuntimePackage"
+  }
 } finally {
   Pop-Location
 }
