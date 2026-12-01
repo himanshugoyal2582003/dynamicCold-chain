@@ -12,6 +12,7 @@ export interface EnrichedIoTTelemetry {
   received_at?: string;
   device_target_temp?: number;
   truck_id?: string | null;
+  shipment_id?: string | null;
   plate_number?: string | null;
   device_name: string;
   product_type: string;
@@ -30,6 +31,11 @@ export interface EnrichedIoTTelemetry {
   spoilage_risk_level: string;
   shelf_life_remaining_hours: number;
   quality_retention_pct: number;
+  physics_remaining_hours?: number | null;
+  equivalent_age_hours?: number | null;
+  ml_residual_hours?: number | null;
+  shelf_life_model_type?: string | null;
+  data_gap?: boolean;
   route_recommendation: string;
   reroute_suggested: boolean;
   nearest_safe_market?: string | null;

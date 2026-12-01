@@ -105,7 +105,7 @@ def inject_anomaly(truck_id: str, anomaly_type: str, custom_temp: float = None):
 with st.sidebar:
     st.image("https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?w=300&auto=format&fit=crop&q=80", use_container_width=True)
     st.title("❄️ ColdChain AI/ML")
-    st.caption("Real-Time Telemetry & Arrhenius Spoilage Predictor")
+    st.caption("Demo simulator · experimental Q10 shelf-life estimate")
     st.divider()
 
     trucks = fetch_trucks()
@@ -268,8 +268,9 @@ if data and "latest" in data:
         st.caption(f"Coordinates: {gps['lat']}° N, {gps['lng']}° E · Speed: {gps['speed_kmh']} km/h · Heading: {gps['heading']}°")
 
     with col_ai:
-        st.subheader("🧠 Arrhenius Kinetic Spoilage Model")
-        st.write(f"Predictive quality degradation based on thermal excursion kinetics for **{latest['product_type']}**:")
+        st.subheader("🧠 Experimental Q10 Thermal-Age Model")
+        st.caption("SIMULATED fleet telemetry. Not a validated food-safety prediction.")
+        st.write(f"Physics baseline for **{latest['product_type']}**: {latest.get('physics_remaining_hours', 'unavailable')} h · model: {latest.get('shelf_life_model_type', 'unavailable')} · residual correction: not trained")
 
         # Predict shelf life API call
         try:

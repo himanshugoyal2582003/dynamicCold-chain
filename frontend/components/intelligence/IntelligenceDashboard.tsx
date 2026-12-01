@@ -8,8 +8,10 @@ import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 
 type Truck={id:string;plate_number:string};
-type Telemetry={timestamp:string;received_at?:string;source?:string;model_type?:string;temperature:number;target_temp:number;
-  humidity:number;door_open:boolean;spoilage_risk:number;shelf_life_remaining_hours:number;alert_message?:string};
+type Telemetry={timestamp:string;received_at?:string;source?:string;model_type?:string;shelf_life_model_type?:string;
+  temperature:number;target_temp:number;humidity:number;door_open:boolean;spoilage_risk:number;
+  shelf_life_remaining_hours:number;physics_remaining_hours?:number|null;equivalent_age_hours?:number|null;
+  ml_residual_hours?:number|null;quality_retention_pct?:number;data_gap?:boolean;alert_message?:string};
 type Assessment={severity:string;score:number|null;last_observed_at:string;model_version:string;factors:{code:string;points:number}[]};
 type Trip={id:string;plate_number:string;status:string;truck_id:string};
 type Rescue={severity:string;status:string;created_at:string;candidates:{id:string;warehouse_name:string;explanation?:string[]}[]};
@@ -84,6 +86,8 @@ export default function IntelligenceDashboard({role}:{role:'owner'|'admin'}) {
           {reading ? <>
             <p>{reading.model_type??'Model unavailable'} · reported source {reading.source??'unknown'} · observed {date(reading.timestamp)}</p>
             <p>{Date.now()-Date.parse(reading.timestamp)>120000 ? 'Stale observation' : 'Recent observation'} · Risk {Math.round(reading.spoilage_risk*100)}% · estimated shelf life {reading.shelf_life_remaining_hours} h</p>
+            <p>Physics baseline {reading.physics_remaining_hours ?? 'unavailable'} h · residual correction {reading.ml_residual_hours ?? 'not trained'} h · final {reading.shelf_life_remaining_hours} h · model {reading.shelf_life_model_type ?? 'unknown'}</p>
+            <p className={reading.data_gap ? 'font-semibold text-amber-700' : 'text-slate-600'}>Data quality: {reading.data_gap ? 'gap, ordering issue, or missing shipment identity' : 'no detected interval gap'} · source {reading.source ?? 'unknown'}{reading.source === 'fallback' ? ' (simulated)' : ''}</p>
             <p>Air {reading.temperature} °C · setpoint {reading.target_temp} °C · humidity {reading.humidity}% · presented door state {reading.door_open?'open':'closed'}</p>
             {reading.alert_message && <p>Operational advisory · {reading.alert_message}</p>}
             <p className="text-slate-600">The backend may apply temperature and door guardrails. Input values can include gateway defaults and sensor provenance does not establish physical-device identity.</p>

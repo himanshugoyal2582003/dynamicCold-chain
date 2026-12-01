@@ -601,12 +601,18 @@ export default function TruckDetail() {
                     }`}>
                       {displayedRiskLevel} ({(displayedRisk * 100).toFixed(0)}%)
                     </span>
-                    <span className="text-xs font-semibold text-slate-700">RSL: {iotTelemetry.shelf_life_remaining_hours}h</span>
+                    <span className="text-xs font-semibold text-slate-700">Physics shelf life: {iotTelemetry.physics_remaining_hours ?? 'Unavailable'}h</span>
                   </div>
                   <span className="text-[11px] text-slate-600 block mt-1">
                     Quality: {iotTelemetry.quality_retention_pct}%
-                    {iotTelemetry.good_env_rsl_hours ? ` · Good/Bad: ${iotTelemetry.good_env_rsl_hours}h / ${iotTelemetry.bad_env_rsl_hours}h` : ''}
                   </span>
+                  <span className="text-[11px] text-slate-600 block mt-1">
+                    Final: {iotTelemetry.shelf_life_remaining_hours}h · residual: {iotTelemetry.ml_residual_hours ?? 'not trained'} · {iotTelemetry.shelf_life_model_type || 'model unavailable'}
+                  </span>
+                  {(iotTelemetry.data_gap || !iotTelemetry.shipment_id) && (
+                    <span className="text-[11px] font-medium text-amber-800 block mt-1">Incomplete thermal history or missing shipment identity; estimate is not validated.</span>
+                  )}
+                  <span className="text-[11px] text-slate-500 block mt-1">Source: {iotTelemetry.source === 'fallback' ? 'simulated/demo' : iotTelemetry.source || 'unknown'}</span>
                 </div>
 
                 <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200">

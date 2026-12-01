@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 import os
 import secrets
 import re
@@ -220,6 +221,8 @@ def get_truck_telemetry(
         humidity=latest.humidity,
         door_open=latest.door_open,
         speed_kmh=latest.gps_coordinates.speed_kmh,
+        shipment_id=latest.shipment_id,
+        timestamp=latest.timestamp,
     )
     latest_dict.update({
         "anomaly_score": lstm_out["spoilage_risk"],
@@ -231,6 +234,11 @@ def get_truck_telemetry(
         "environment_condition": lstm_out["environment_condition"],
         "alert_message": lstm_out["alert_message"] or latest_dict.get("alert_message"),
         "model_type": lstm_out["model_type"],
+        "physics_remaining_hours": lstm_out["physics_remaining_hours"],
+        "equivalent_age_hours": lstm_out["equivalent_age_hours"],
+        "ml_residual_hours": lstm_out["ml_residual_hours"],
+        "shelf_life_model_type": lstm_out["shelf_life_model_type"],
+        "data_gap": lstm_out["data_gap"],
     })
     return {
         "latest": latest_dict,
@@ -250,16 +258,22 @@ def inject_anomaly(truck_id: str, req: AnomalyInjectionRequest):
 
 @app.post("/api/predict/shelf-life", response_model=ShelfLifePredictionResponse)
 def predict_shelf_life(req: ShelfLifePredictionRequest):
+    if not all(math.isfinite(float(value)) for value in (
+        req.average_temp, req.max_temp, req.humidity, req.transit_duration_hours
+    )) or req.transit_duration_hours < 0:
+        raise HTTPException(422, "Invalid shelf-life prediction inputs")
     profile = resolve_product_profile(req.product_type)
     base_hours = profile["baseline_shelf_life_hours"]
 
-    # Kinetic degradation calculation based on temperature excursion
-    temp_excess = max(0.0, req.average_temp - profile["target_temp"])
-    peak_excess = max(0.0, req.max_temp - profile["critical_temp"])
-
-    degradation_rate = 1.0 + (temp_excess * 0.4) + (peak_excess * 1.2)
-    effective_elapsed = req.transit_duration_hours * degradation_rate
-    remaining = max(0.0, base_hours - effective_elapsed)
+    # Stateless planning estimate: integrate the Q10 rate at the reported mean.
+    try:
+        rate = profile["q10"] ** ((req.average_temp - profile["target_temp"]) / 10.0)
+    except OverflowError:
+        raise HTTPException(422, "Temperature is outside the supported model range")
+    equivalent_age = max(0.0, req.transit_duration_hours) * rate
+    if not math.isfinite(equivalent_age):
+        raise HTTPException(422, "Transit inputs exceed the supported model range")
+    remaining = max(0.0, base_hours - equivalent_age)
 
     quality_pct = round(max(0.0, min(100.0, (remaining / base_hours) * 100.0)), 1)
 
@@ -283,6 +297,11 @@ def predict_shelf_life(req: ShelfLifePredictionRequest):
         spoilage_risk_level=risk,
         quality_retention_pct=quality_pct,
         recommendation=rec,
+        physics_remaining_hours=round(remaining, 1),
+        equivalent_age_hours=round(equivalent_age, 2),
+        model_type="Physics-Q10-Experimental",
+        ml_residual_hours=None,
+        data_gap=True,
     )
 
 # --- IoT Telemetry Processing Pipeline ---
@@ -293,7 +312,10 @@ def predict_shelf_life(req: ShelfLifePredictionRequest):
 @app.post("/api/iot/process", response_model=ProcessedIoTTelemetry)
 def process_iot_telemetry(req: RawIoTTelemetry, response: Response = None):
     if outbox is None:
-        return process_telemetry(req)
+        try:
+            return process_telemetry(req)
+        except (ValueError, OverflowError):
+            raise HTTPException(422, "Invalid telemetry observation")
     try:
         if (not req.timestamp or not re.search(r"(?:Z|[+-]\d{2}:\d{2})$", req.timestamp)
                 or not 0 < len(req.device_id.strip()) <= 100 or not 0 < len(req.connection_number.strip()) <= 50):
@@ -314,7 +336,7 @@ def process_iot_telemetry(req: RawIoTTelemetry, response: Response = None):
             )
     except QueueFull:
         raise HTTPException(503, "Telemetry outbox is full", headers={"Retry-After": "5"})
-    except ValueError:
+    except (ValueError, OverflowError):
         raise HTTPException(422, "Invalid durable telemetry observation")
 
 
@@ -323,6 +345,13 @@ def process_telemetry(req: RawIoTTelemetry, identifier: str | None = None, recor
     target_temp = req.target_temp if req.target_temp is not None else profile["target_temp"]
     truck_key = req.truck_id or req.connection_number or req.device_id
     speed = req.speed_kmh if req.speed_kmh is not None else 45.0
+    ts = req.timestamp or datetime.now(timezone.utc).isoformat()
+    observed_at = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("timestamp must include a timezone")
+    ts = observed_at.astimezone(timezone.utc).isoformat()
+    if not all(math.isfinite(float(value)) for value in (req.temperature, target_temp, req.humidity, speed)):
+        raise ValueError("sensor readings must be finite")
 
     lstm_out = lstm_engine.predict_spoilage(
         truck_key=truck_key,
@@ -332,15 +361,20 @@ def process_telemetry(req: RawIoTTelemetry, identifier: str | None = None, recor
         humidity=req.humidity,
         door_open=bool(req.door_open),
         speed_kmh=speed,
+        shipment_id=req.shipment_id,
+        timestamp=ts,
         record_history=record_history,
     )
-
-    ts = req.timestamp or datetime.now(timezone.utc).isoformat()
 
     processed = ProcessedIoTTelemetry(
         device_id=req.device_id,
         connection_number=req.connection_number,
         truck_id=req.truck_id,
+        shipment_id=req.shipment_id,
+        eta_hours=req.eta_hours,
+        transit_duration_hours=req.transit_duration_hours,
+        route_origin=req.route_origin,
+        route_destination=req.route_destination,
         plate_number=req.plate_number,
         device_name=req.device_name or f"Sensor {req.device_id}",
         product_type=req.product_type or profile.get("name", "Cold Cargo"),
@@ -350,8 +384,8 @@ def process_telemetry(req: RawIoTTelemetry, identifier: str | None = None, recor
         battery=round(req.battery if req.battery is not None else 92.0, 1),
         door_open=bool(req.door_open),
         gps={
-            "lat": req.gps_lat or 19.0760,
-            "lng": req.gps_lng or 72.8777,
+            "lat": req.gps_lat,
+            "lng": req.gps_lng,
             "speed_kmh": speed,
         },
         status=req.status or "online",
@@ -367,6 +401,11 @@ def process_telemetry(req: RawIoTTelemetry, identifier: str | None = None, recor
         bad_env_rsl_hours=lstm_out["bad_env_rsl_hours"],
         environment_condition=lstm_out["environment_condition"],
         model_type=lstm_out["model_type"],
+        physics_remaining_hours=lstm_out["physics_remaining_hours"],
+        equivalent_age_hours=lstm_out["equivalent_age_hours"],
+        ml_residual_hours=lstm_out["ml_residual_hours"],
+        shelf_life_model_type=lstm_out["shelf_life_model_type"],
+        data_gap=lstm_out["data_gap"],
         timestamp=ts,
     )
 

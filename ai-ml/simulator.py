@@ -1,6 +1,7 @@
 import math
 import random
 import time
+from uuid import uuid4
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from models import ShipmentTelemetry, GPSCoordinates, ShelfLifePredictionResponse
@@ -12,6 +13,8 @@ PRODUCT_PROFILES = {
         "tolerance": 2.0,
         "critical_temp": -15.0,
         "baseline_shelf_life_hours": 720.0,
+        "q10": 2.0,
+        "parameter_status": "experimental_unvalidated",
         "humidity_range": (30.0, 50.0),
         "spoilage_rate_multiplier": 1.5,
     },
@@ -20,6 +23,8 @@ PRODUCT_PROFILES = {
         "tolerance": 1.5,
         "critical_temp": 7.0,
         "baseline_shelf_life_hours": 168.0,
+        "q10": 2.4,
+        "parameter_status": "experimental_unvalidated",
         "humidity_range": (60.0, 75.0),
         "spoilage_rate_multiplier": 1.2,
     },
@@ -28,6 +33,8 @@ PRODUCT_PROFILES = {
         "tolerance": 2.5,
         "critical_temp": -12.0,
         "baseline_shelf_life_hours": 2160.0,
+        "q10": 2.0,
+        "parameter_status": "experimental_unvalidated",
         "humidity_range": (40.0, 55.0),
         "spoilage_rate_multiplier": 1.4,
     },
@@ -36,6 +43,8 @@ PRODUCT_PROFILES = {
         "tolerance": 1.0,
         "critical_temp": 6.0,
         "baseline_shelf_life_hours": 96.0,
+        "q10": 2.8,
+        "parameter_status": "experimental_unvalidated",
         "humidity_range": (85.0, 95.0),
         "spoilage_rate_multiplier": 1.8,
     },
@@ -44,6 +53,8 @@ PRODUCT_PROFILES = {
         "tolerance": 2.0,
         "critical_temp": -16.0,
         "baseline_shelf_life_hours": 1440.0,
+        "q10": 2.2,
+        "parameter_status": "experimental_unvalidated",
         "humidity_range": (50.0, 65.0),
         "spoilage_rate_multiplier": 1.3,
     },
@@ -111,7 +122,7 @@ class TruckSimulator:
     def __init__(self, truck_id: str, plate_number: str, product_type: str, corridor_idx: int = 0):
         self.truck_id = truck_id
         self.plate_number = plate_number
-        self.shipment_id = f"SHP-{abs(hash(truck_id)) % 90000 + 10000}"
+        self.shipment_id = f"SHP-{uuid4().hex[:10].upper()}"
         self.product_type = product_type
         self.profile = PRODUCT_PROFILES.get(product_type, PRODUCT_PROFILES["Dairy (Pasteurized Milk & Cream)"])
         self.corridor = CORRIDORS[corridor_idx % len(CORRIDORS)]
@@ -215,6 +226,7 @@ class TruckSimulator:
         self.progress_pct = min(100.0, self.progress_pct + 0.3)
         if self.progress_pct >= 100.0:
             self.progress_pct = 5.0  # Loop route for continuous simulation
+            self.shipment_id = f"SHP-{uuid4().hex[:10].upper()}"
 
         # Interpolate GPS along corridor waypoints
         pts = self.corridor["waypoints"]

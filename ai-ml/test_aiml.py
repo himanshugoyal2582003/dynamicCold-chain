@@ -3,6 +3,8 @@ import unittest
 import main as aiml_main
 from lstm_engine import lstm_engine
 from models import InsurancePricingRequest
+from models import ProcessedIoTTelemetry, RawIoTTelemetry
+from datetime import datetime, timezone
 
 
 class TestColdChainAIML(unittest.TestCase):
@@ -57,6 +59,26 @@ class TestColdChainAIML(unittest.TestCase):
         self.assertGreater(ins.current_price, 0)
         self.assertGreaterEqual(ins.risk_score, 5.0)
         self.assertLessEqual(ins.risk_score, 95.0)
+        self.assertEqual(sp["shelf_life_model_type"], "Physics-Q10-MissingShipmentId")
+        self.assertIsNone(sp["ml_residual_hours"])
+        self.assertTrue(sp["data_gap"])
+
+    def test_physics_only_prediction_and_response_compatibility(self):
+        payload = RawIoTTelemetry(
+            device_id="physics-test-device", connection_number="physics-test-link",
+            truck_id="physics-test-truck", shipment_id="physics-test-shipment",
+            product_type="Dairy", temperature=3.5, target_temp=3.5, humidity=65,
+            timestamp=datetime(2025, 1, 1, tzinfo=timezone.utc).isoformat(),
+        )
+        result = aiml_main.process_telemetry(payload, record_history=False)
+        self.assertEqual(result.shelf_life_model_type, "Physics-Q10-Experimental")
+        self.assertEqual(result.physics_remaining_hours, result.shelf_life_remaining_hours)
+        self.assertIsNone(result.ml_residual_hours)
+        self.assertIn("model_type", result.model_dump())
+        self.assertEqual(result.shipment_id, payload.shipment_id)
+        self.assertIsNone(result.gps["lat"])
+        self.assertIsNone(result.gps["lng"])
+        self.assertIsInstance(result, ProcessedIoTTelemetry)
 
 
 if __name__ == "__main__":

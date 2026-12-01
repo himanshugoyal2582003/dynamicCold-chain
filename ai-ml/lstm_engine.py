@@ -14,6 +14,7 @@ import torch
 
 from train_lstm import SpoilageLSTM, InsuranceLSTM, SEQ_LEN
 from simulator import resolve_product_profile
+from physics_shelf_life import ThermalAgeTracker
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ARTIFACTS_DIR = os.path.join(BASE_DIR, "artifacts")
@@ -29,6 +30,9 @@ class ColdChainLSTMEngine:
         self.insurance_loaded = False
         self.truck_sequences: Dict[str, deque] = {}
         self.truck_ins_sequences: Dict[str, deque] = {}
+        self.thermal_age = ThermalAgeTracker(
+            db_path=os.path.join(BASE_DIR, "data", "shipment_thermal_age.sqlite")
+        )
         self._load_models()
 
     def _load_models(self):
@@ -63,6 +67,8 @@ class ColdChainLSTMEngine:
         humidity: float,
         door_open: bool,
         speed_kmh: float,
+        shipment_id: Optional[str] = None,
+        timestamp=None,
         record_history: bool = True,
     ) -> Dict:
         profile = resolve_product_profile(product_type)
@@ -122,22 +128,36 @@ class ColdChainLSTMEngine:
             lstm_risk = max(lstm_risk, 0.35)
 
         spoilage_risk = round(float(np.clip(lstm_risk, 0.04, 0.99)), 2)
-        rsl_hours = round(max(1.0, base_hours * lstm_rsl_ratio), 1)
-        quality_pct = round(float(np.clip((rsl_hours / base_hours) * 100.0, 2.0, 100.0)), 1)
+        physics_available = bool(shipment_id and timestamp is not None)
+        if physics_available:
+            physics = self.thermal_age.update(
+                shipment_id, temperature, profile["target_temp"], profile["q10"],
+                timestamp, base_hours,
+            )
+        else:
+            # Never key shipment thermal history by truck/device identity.
+            physics = {
+                "equivalent_age_hours": None,
+                "physics_remaining_hours": 0.0,
+                "quality_retention_pct": 0.0,
+                "data_gap": True,
+            }
+        rsl_hours = physics["physics_remaining_hours"]
+        quality_pct = physics["quality_retention_pct"]
 
-        if spoilage_risk >= 0.75 or quality_pct < 30.0 or abs_dev >= tolerance * 3.0:
+        if spoilage_risk >= 0.75 or (physics_available and quality_pct < 30.0) or abs_dev >= tolerance * 3.0:
             risk_level = "CRITICAL"
             env_condition = "BAD_CRITICAL"
             route_rec = "Critical spoilage risk. Review cargo rescue with dispatch."
             reroute_suggested = True
             alert_msg = f"Critical temperature excursion: {temperature:.1f} C differs from target {eff_target:.1f} C."
-        elif spoilage_risk >= 0.45 or quality_pct < 60.0 or abs_dev >= tolerance * 2.0:
+        elif spoilage_risk >= 0.45 or (physics_available and quality_pct < 60.0) or abs_dev >= tolerance * 2.0:
             risk_level = "HIGH"
             env_condition = "BAD_EXCURSION"
             route_rec = "High spoilage risk. Review cargo rescue with dispatch."
             reroute_suggested = True
             alert_msg = f"Temperature {temperature:.1f} C is outside the safe range around target {eff_target:.1f} C."
-        elif spoilage_risk >= 0.25 or quality_pct < 80.0 or abs_dev > tolerance or door_open:
+        elif spoilage_risk >= 0.25 or (physics_available and quality_pct < 80.0) or abs_dev > tolerance or door_open:
             risk_level = "MODERATE"
             env_condition = "MODERATE_DRIFT"
             route_rec = "MODERATE RISK (LSTM): Minor temperature drift. Verify refrigeration unit and prioritize route."
@@ -168,6 +188,11 @@ class ColdChainLSTMEngine:
             "spoilage_risk_level": risk_level,
             "shelf_life_remaining_hours": rsl_hours,
             "quality_retention_pct": quality_pct,
+            "physics_remaining_hours": rsl_hours,
+            "equivalent_age_hours": physics["equivalent_age_hours"],
+            "ml_residual_hours": None,
+            "shelf_life_model_type": "Physics-Q10-Experimental" if physics_available else "Physics-Q10-MissingShipmentId",
+            "data_gap": physics["data_gap"],
             "good_env_rsl_hours": good_env_rsl,
             "bad_env_rsl_hours": bad_env_rsl,
             "environment_condition": env_condition,

@@ -29,6 +29,11 @@ class ShelfLifePredictionResponse(BaseModel):
     spoilage_risk_level: str  # LOW, MODERATE, HIGH, CRITICAL
     quality_retention_pct: float
     recommendation: str
+    physics_remaining_hours: Optional[float] = None
+    equivalent_age_hours: Optional[float] = None
+    ml_residual_hours: Optional[float] = None
+    model_type: Optional[str] = None
+    data_gap: bool = False
 
 class ShipmentTelemetry(BaseModel):
     shipment_id: str
@@ -55,6 +60,11 @@ class RawIoTTelemetry(BaseModel):
     device_id: str
     connection_number: str
     truck_id: Optional[str] = None
+    shipment_id: Optional[str] = None
+    eta_hours: Optional[float] = None
+    transit_duration_hours: Optional[float] = None
+    route_origin: Optional[str] = None
+    route_destination: Optional[str] = None
     plate_number: Optional[str] = None
     device_name: Optional[str] = "ESP32 Sensor Unit"
     product_type: Optional[str] = "Dairy (Pasteurized Milk & Cream)"
@@ -63,8 +73,8 @@ class RawIoTTelemetry(BaseModel):
     humidity: float
     battery: Optional[float] = 95.0
     door_open: Optional[bool] = False
-    gps_lat: Optional[float] = 19.0760
-    gps_lng: Optional[float] = 72.8777
+    gps_lat: Optional[float] = None
+    gps_lng: Optional[float] = None
     speed_kmh: Optional[float] = 48.0
     status: Optional[str] = "online"
     timestamp: Optional[str] = None
@@ -73,6 +83,11 @@ class ProcessedIoTTelemetry(BaseModel):
     device_id: str
     connection_number: str
     truck_id: Optional[str] = None
+    shipment_id: Optional[str] = None
+    eta_hours: Optional[float] = None
+    transit_duration_hours: Optional[float] = None
+    route_origin: Optional[str] = None
+    route_destination: Optional[str] = None
     plate_number: Optional[str] = None
     device_name: str
     product_type: str
@@ -81,7 +96,7 @@ class ProcessedIoTTelemetry(BaseModel):
     humidity: float
     battery: float
     door_open: bool
-    gps: Dict[str, float]
+    gps: Dict[str, Optional[float]]
     status: str
     spoilage_risk: float  # 0.0 to 1.0
     spoilage_risk_level: str  # LOW, MODERATE, HIGH, CRITICAL
@@ -95,6 +110,11 @@ class ProcessedIoTTelemetry(BaseModel):
     bad_env_rsl_hours: Optional[float] = None
     environment_condition: Optional[str] = None
     model_type: Optional[str] = "PyTorch-SpoilageLSTM"
+    physics_remaining_hours: Optional[float] = None
+    equivalent_age_hours: Optional[float] = None
+    ml_residual_hours: Optional[float] = None
+    shelf_life_model_type: Optional[str] = None
+    data_gap: bool = False
     timestamp: str
 
 class InsurancePricingRequest(BaseModel):

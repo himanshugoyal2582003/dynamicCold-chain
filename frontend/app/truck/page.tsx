@@ -722,13 +722,13 @@ export default function TruckPanel() {
                         <div className="p-2 rounded bg-white/70">
                           <span className="text-slate-500 block">Remaining Shelf Life:</span>
                           <strong className="font-semibold text-slate-800 text-sm">
-                            {telemetryData.latest.shelf_life_remaining_hours || 72} hrs
+                            {telemetryData.latest.shelf_life_remaining_hours ?? 'Unavailable'}{telemetryData.latest.shelf_life_remaining_hours != null ? ' hrs' : ''}
                           </strong>
                         </div>
                         <div className="p-2 rounded bg-white/70">
                           <span className="text-slate-500 block">Quality Retention:</span>
                           <strong className="font-semibold text-slate-800 text-sm">
-                            {telemetryData.latest.quality_retention_pct || 96}%
+                            {telemetryData.latest.quality_retention_pct ?? 'Unavailable'}{telemetryData.latest.quality_retention_pct != null ? '%' : ''}
                           </strong>
                         </div>
                         <div className="p-2 rounded bg-white/70">
@@ -738,6 +738,9 @@ export default function TruckPanel() {
                           </strong>
                         </div>
                       </div>
+                      {(telemetryData.latest.data_gap || telemetryData.latest.shelf_life_model_type === 'Physics-Q10-MissingShipmentId') && (
+                        <p className="text-xs text-amber-800">Thermal history is incomplete or has no shipment identity. Shelf-life output is not a validated live estimate.</p>
+                      )}
 
                       <DriverRouteAdvisory telemetry={telemetryData.latest} canReviewRescue={activeTrip?.status === 'IN_PROGRESS'} />
                     </div>
@@ -1065,17 +1068,20 @@ export default function TruckPanel() {
                   <div className="grid grid-cols-3 gap-2 text-xs">
                     <div className="p-2 rounded bg-white/70">
                       <span className="text-slate-500 block">Shelf Life</span>
-                      <strong className="text-sm">{telemetryData.latest.shelf_life_remaining_hours ?? 72} hrs</strong>
+                      <strong className="text-sm">{telemetryData.latest.shelf_life_remaining_hours ?? 'Unavailable'}{telemetryData.latest.shelf_life_remaining_hours != null ? ' hrs' : ''}</strong>
                     </div>
                     <div className="p-2 rounded bg-white/70">
                       <span className="text-slate-500 block">Quality</span>
-                      <strong className="text-sm">{telemetryData.latest.quality_retention_pct ?? 96}%</strong>
+                      <strong className="text-sm">{telemetryData.latest.quality_retention_pct ?? 'Unavailable'}{telemetryData.latest.quality_retention_pct != null ? '%' : ''}</strong>
                     </div>
                     <div className="p-2 rounded bg-white/70">
                       <span className="text-slate-500 block">Logging</span>
                       <strong className="text-sm text-emerald-700">15 min</strong>
                     </div>
                   </div>
+                  {(telemetryData.latest.data_gap || telemetryData.latest.shelf_life_model_type === 'Physics-Q10-MissingShipmentId') && (
+                    <p className="mt-2 text-xs text-amber-800">Thermal history incomplete or shipment identity unavailable; do not rely on this estimate.</p>
+                  )}
                   <DriverRouteAdvisory telemetry={telemetryData.latest} canReviewRescue={activeTrip?.status === 'IN_PROGRESS'} />
                 </div>
               </div>
