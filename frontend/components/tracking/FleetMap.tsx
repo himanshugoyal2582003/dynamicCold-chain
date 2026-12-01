@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useCallback, useState } from 'react';
+import { guardLeafletMap, isLeafletMapAlive, safeRemoveLeafletMap } from '@/lib/leaflet-safe';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -169,7 +170,9 @@ export default function FleetMap({
 }: FleetMapProps) {
   const mapContainerRef   = useRef<HTMLDivElement>(null);
   const mapRef            = useRef<any>(null);
+  const leafletRef        = useRef<any>(null);
   const mapReadyRef       = useRef(false);
+  const resizeTimerRef    = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [showWarehouses, setShowWarehouses] = useState(showWarehousesByDefault);
   const [warehouseCount, setWarehouseCount] = useState<number>(0);
@@ -213,12 +216,12 @@ export default function FleetMap({
       const attribution = process.env.NEXT_PUBLIC_MAP_ATTRIBUTION ||
         "&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a> contributors";
 
-      const map = L.map(mapContainerRef.current, {
+      const map = guardLeafletMap(L.map(mapContainerRef.current, {
         center: [21.5, 78.5],
         zoom: 5,
         zoomControl: false,
         attributionControl: false,
-      });
+      }));
 
       // Custom AttributionControl with prefix: false to remove "Leaflet" branding
       L.control.attribution({
@@ -238,14 +241,15 @@ export default function FleetMap({
 
       L.control.zoom({ position: 'topright' }).addTo(map);
 
+      leafletRef.current = L;
       mapRef.current = map;
       mapReadyRef.current = true;
       setMapReady(true);
 
       // Invalidate size once DOM layout settles so tiles render completely without blank gaps
-      setTimeout(() => {
-        if (mapRef.current) {
-          mapRef.current.invalidateSize();
+      resizeTimerRef.current = setTimeout(() => {
+        if (isLeafletMapAlive(mapRef.current)) {
+          mapRef.current.invalidateSize({ animate: false });
         }
       }, 200);
     }
@@ -254,11 +258,23 @@ export default function FleetMap({
 
     return () => {
       isMounted = false;
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-        mapReadyRef.current = false;
+      if (resizeTimerRef.current) {
+        clearTimeout(resizeTimerRef.current);
+        resizeTimerRef.current = null;
       }
+      markersRef.current.clear();
+      endpointMarkersRef.current = [];
+      polylineRef.current = null;
+      casingRef.current = null;
+      remainingPolylineRef.current = null;
+      warehouseLayerRef.current = null;
+      if (mapRef.current) {
+        safeRemoveLeafletMap(mapRef.current);
+        mapRef.current = null;
+      }
+      leafletRef.current = null;
+      mapReadyRef.current = false;
+      setMapReady(false);
     };
   }, []);
 
@@ -266,75 +282,71 @@ export default function FleetMap({
   // 2. Sync truck markers
   // ───────────────────────────────────────────────────────────────────────────
   useEffect(() => {
-    const syncMarkers = async () => {
-      const map = mapRef.current;
-      if (!map) return;
+    const map = mapRef.current;
+    const L = leafletRef.current;
+    if (!mapReady || !L || !isLeafletMapAlive(map)) return;
 
-      const L = (await import('leaflet')).default;
-      const locatedTrucks = trucks.filter(
-        (t) =>
-        hasValidLocation(t)
-      );
+    const locatedTrucks = trucks.filter(
+      (t) =>
+      hasValidLocation(t)
+    );
 
-      const seenIds = new Set<string>();
-      const fitSignature = locatedTrucks.map((t) => t.truck_id).sort().join('|');
+    const seenIds = new Set<string>();
+    const fitSignature = locatedTrucks.map((t) => t.truck_id).sort().join('|');
 
-      locatedTrucks.forEach((t) => {
-        const id = t.truck_id;
-        seenIds.add(id);
-        const lat = t.location!.latitude;
-        const lng = t.location!.longitude;
-        const isSelected = selectedTruckId === id;
+    locatedTrucks.forEach((t) => {
+      const id = t.truck_id;
+      seenIds.add(id);
+      const lat = t.location!.latitude;
+      const lng = t.location!.longitude;
+      const isSelected = selectedTruckId === id;
 
-        const iconHtml = buildTruckIconHtml(t, isSelected);
-        const icon = L.divIcon({
-          html: iconHtml,
-          className: 'custom-truck-icon',
-          iconSize: [32, 48],
-          iconAnchor: [16, 24],
-        });
-
-        if (markersRef.current.has(id)) {
-          const marker = markersRef.current.get(id);
-          marker.setLatLng([lat, lng]);
-          marker.setIcon(icon);
-          marker.unbindPopup();
-          marker.bindPopup(buildTruckPopupHtml(t));
-        } else {
-          const marker = L.marker([lat, lng], { icon });
-          marker.bindPopup(buildTruckPopupHtml(t));
-          marker.on('click', () => {
-            const currentTruck = trucksRef.current.find((item) => item.truck_id === id) || t;
-            if (onSelectTruckRef.current) onSelectTruckRef.current(currentTruck);
-          });
-          marker.addTo(map);
-          markersRef.current.set(id, marker);
-        }
+      const iconHtml = buildTruckIconHtml(t, isSelected);
+      const icon = L.divIcon({
+        html: iconHtml,
+        className: 'custom-truck-icon',
+        iconSize: [32, 48],
+        iconAnchor: [16, 24],
       });
 
-      // Remove markers for trucks no longer in the list
-      markersRef.current.forEach((marker: any, id: string) => {
-        if (!seenIds.has(id)) {
-          marker.remove();
-          markersRef.current.delete(id);
-        }
-      });
-      if (fitSignature !== lastFitSignatureRef.current && locatedTrucks.length) {
-        lastFitSignatureRef.current = fitSignature;
-        map.fitBounds(locatedTrucks.map((t) => [t.location!.latitude, t.location!.longitude]), {
-          padding: [55, 55], maxZoom: 12,
+      if (markersRef.current.has(id)) {
+        const marker = markersRef.current.get(id);
+        marker.setLatLng([lat, lng]);
+        marker.setIcon(icon);
+        marker.unbindPopup();
+        marker.bindPopup(buildTruckPopupHtml(t));
+      } else {
+        const marker = L.marker([lat, lng], { icon });
+        marker.bindPopup(buildTruckPopupHtml(t));
+        marker.on('click', () => {
+          const currentTruck = trucksRef.current.find((item) => item.truck_id === id) || t;
+          if (onSelectTruckRef.current) onSelectTruckRef.current(currentTruck);
         });
+        marker.addTo(map);
+        markersRef.current.set(id, marker);
       }
-    };
+    });
 
-    syncMarkers().catch(console.error);
+    // Remove markers for trucks no longer in the list
+    markersRef.current.forEach((marker: any, id: string) => {
+      if (!seenIds.has(id)) {
+        marker.remove();
+        markersRef.current.delete(id);
+      }
+    });
+    if (fitSignature !== lastFitSignatureRef.current && locatedTrucks.length && isLeafletMapAlive(map)) {
+      lastFitSignatureRef.current = fitSignature;
+      map.fitBounds(locatedTrucks.map((t) => [t.location!.latitude, t.location!.longitude]), {
+        padding: [55, 55], maxZoom: 12,
+      });
+    }
   }, [trucks, selectedTruckId, mapReady]);
 
   // ───────────────────────────────────────────────────────────────────────────
   // 3. Focus truck (flyTo)
   // ───────────────────────────────────────────────────────────────────────────
   useEffect(() => {
-    if (!focusTruckId || !mapRef.current) return;
+    if (!focusTruckId || !isLeafletMapAlive(mapRef.current)) return;
     const truck = trucks.find((t) => t.truck_id === focusTruckId);
     if (!truck?.location) return;
     const { latitude, longitude } = truck.location;
@@ -345,93 +357,85 @@ export default function FleetMap({
   // 4. Route polyline + endpoint markers
   // ───────────────────────────────────────────────────────────────────────────
   useEffect(() => {
-    const syncRoute = async () => {
-      const map = mapRef.current;
-      if (!map) return;
+    const map = mapRef.current;
+    const L = leafletRef.current;
+    if (!mapReady || !L || !isLeafletMapAlive(map)) return;
 
-      const L = (await import('leaflet')).default;
+    // The planned route is stable for the shipment. Update its layer only
+    // when the shipment changes; GPS updates only touch the remaining leg.
+    if (polylineRef.current) {
+      polylineRef.current.remove();
+      polylineRef.current = null;
+    }
+    if (casingRef.current) {
+      casingRef.current.remove();
+      casingRef.current = null;
+    }
 
-      // The planned route is stable for the shipment. Update its layer only
-      // when the shipment changes; GPS updates only touch the remaining leg.
-      if (polylineRef.current) {
-        polylineRef.current.remove();
-        polylineRef.current = null;
-      }
-      if (casingRef.current) {
-        casingRef.current.remove();
-        casingRef.current = null;
-      }
+    // Clear previous endpoint markers
+    endpointMarkersRef.current.forEach((m) => m.remove());
+    endpointMarkersRef.current = [];
 
-      // Clear previous endpoint markers
-      endpointMarkersRef.current.forEach((m) => m.remove());
-      endpointMarkersRef.current = [];
-
-      // Draw route beneath markers with a subtle casing and bright blue line.
-      if (routeCoordinates && routeCoordinates.length > 1) {
-        casingRef.current = L.polyline(routeCoordinates, {
-          color: '#FFFFFF', weight: 10, opacity: 0.9,
-          lineCap: 'round',
-          lineJoin: 'round',
-        }).addTo(map);
-        const polyline = L.polyline(routeCoordinates, {
-          color: '#2563EB', weight: 6, opacity: 0.9,
-          lineCap: 'round', lineJoin: 'round',
-        }).addTo(map);
-        polylineRef.current = polyline;
+    // Draw route beneath markers with a subtle casing and bright blue line.
+    if (routeCoordinates && routeCoordinates.length > 1) {
+      casingRef.current = L.polyline(routeCoordinates, {
+        color: '#FFFFFF', weight: 10, opacity: 0.9,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
+      const polyline = L.polyline(routeCoordinates, {
+        color: '#2563EB', weight: 6, opacity: 0.9,
+        lineCap: 'round', lineJoin: 'round',
+      }).addTo(map);
+      polylineRef.current = polyline;
+      if (isLeafletMapAlive(map)) {
         map.fitBounds(polyline.getBounds(), { padding: [50, 50] });
       }
+    }
 
-      // Origin marker (A)
-      if (originCoords) {
-        const originHtml = `
-          <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;transform:translate(-50%,-50%);">
-            <span style="display:flex;align-items:center;justify-content:center;width:25px;height:25px;border-radius:50%;background:#2E7D5B;border:2px solid #fff;color:#fff;font-weight:700;box-shadow:0 2px 7px #0004">A</span>
-            <span style="padding:3px 6px;border-radius:4px;background:#fff;color:#2E7D5B;border:1px solid #2E7D5B;font:bold 10px sans-serif">SOURCE</span>
-          </div>
-        `;
-        const originIcon = L.divIcon({ html: originHtml, className: 'endpoint-icon', iconSize: [100, 30], iconAnchor: [12, 12] });
-        const mOrigin = L.marker(originCoords, { icon: originIcon }).addTo(map);
-        if (originName) mOrigin.bindPopup(`<b>Source:</b> ${escapeHtml(originName)}`);
-        endpointMarkersRef.current.push(mOrigin);
-      }
+    // Origin marker (A)
+    if (originCoords) {
+      const originHtml = `
+        <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;transform:translate(-50%,-50%);">
+          <span style="display:flex;align-items:center;justify-content:center;width:25px;height:25px;border-radius:50%;background:#2E7D5B;border:2px solid #fff;color:#fff;font-weight:700;box-shadow:0 2px 7px #0004">A</span>
+          <span style="padding:3px 6px;border-radius:4px;background:#fff;color:#2E7D5B;border:1px solid #2E7D5B;font:bold 10px sans-serif">SOURCE</span>
+        </div>
+      `;
+      const originIcon = L.divIcon({ html: originHtml, className: 'endpoint-icon', iconSize: [100, 30], iconAnchor: [12, 12] });
+      const mOrigin = L.marker(originCoords, { icon: originIcon }).addTo(map);
+      if (originName) mOrigin.bindPopup(`<b>Source:</b> ${escapeHtml(originName)}`);
+      endpointMarkersRef.current.push(mOrigin);
+    }
 
-      // Destination marker (B)
-      if (destinationCoords) {
-        const destHtml = `
-          <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;transform:translate(-50%,-50%);">
-            <span style="display:flex;align-items:center;justify-content:center;width:25px;height:25px;border-radius:50%;background:#A3262A;border:2px solid #fff;color:#fff;font-weight:700;box-shadow:0 2px 7px #0004">B</span>
-            <span style="padding:3px 6px;border-radius:4px;background:#fff;color:#A3262A;border:1px solid #A3262A;font:bold 10px sans-serif">DESTINATION</span>
-          </div>
-        `;
-        const destIcon = L.divIcon({ html: destHtml, className: 'endpoint-icon', iconSize: [135, 30], iconAnchor: [12, 12] });
-        const mDest = L.marker(destinationCoords, { icon: destIcon }).addTo(map);
-        if (destinationName) mDest.bindPopup(`<b>Destination:</b> ${escapeHtml(destinationName)}`);
-        endpointMarkersRef.current.push(mDest);
-      }
-    };
-
-    syncRoute().catch(console.error);
+    // Destination marker (B)
+    if (destinationCoords) {
+      const destHtml = `
+        <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;transform:translate(-50%,-50%);">
+          <span style="display:flex;align-items:center;justify-content:center;width:25px;height:25px;border-radius:50%;background:#A3262A;border:2px solid #fff;color:#fff;font-weight:700;box-shadow:0 2px 7px #0004">B</span>
+          <span style="padding:3px 6px;border-radius:4px;background:#fff;color:#A3262A;border:1px solid #A3262A;font:bold 10px sans-serif">DESTINATION</span>
+        </div>
+      `;
+      const destIcon = L.divIcon({ html: destHtml, className: 'endpoint-icon', iconSize: [135, 30], iconAnchor: [12, 12] });
+      const mDest = L.marker(destinationCoords, { icon: destIcon }).addTo(map);
+      if (destinationName) mDest.bindPopup(`<b>Destination:</b> ${escapeHtml(destinationName)}`);
+      endpointMarkersRef.current.push(mDest);
+    }
   }, [mapReady, routeCoordinates, originCoords, destinationCoords, originName, destinationName]);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const map = mapRef.current;
-      if (!map) return;
-      const L = (await import('leaflet')).default;
-      if (cancelled) return;
-      if (remainingPolylineRef.current) {
-        remainingPolylineRef.current.remove();
-        remainingPolylineRef.current = null;
-      }
-      if (remainingCoordinates && remainingCoordinates.length > 1) {
-        remainingPolylineRef.current = L.polyline(remainingCoordinates, {
-          color: '#7C8798', weight: 3, opacity: 0.8, dashArray: '5, 7',
-          lineCap: 'round', lineJoin: 'round',
-        }).addTo(map);
-      }
-    })();
-    return () => { cancelled = true; };
+    const map = mapRef.current;
+    const L = leafletRef.current;
+    if (!mapReady || !L || !isLeafletMapAlive(map)) return;
+    if (remainingPolylineRef.current) {
+      remainingPolylineRef.current.remove();
+      remainingPolylineRef.current = null;
+    }
+    if (remainingCoordinates && remainingCoordinates.length > 1) {
+      remainingPolylineRef.current = L.polyline(remainingCoordinates, {
+        color: '#7C8798', weight: 3, opacity: 0.8, dashArray: '5, 7',
+        lineCap: 'round', lineJoin: 'round',
+      }).addTo(map);
+    }
   }, [mapReady, remainingCoordinates]);
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -441,7 +445,8 @@ export default function FleetMap({
     let cancelled = false;
     (async () => {
       const map = mapRef.current;
-      if (!map || !mapReady) return;
+      const L = leafletRef.current;
+      if (!map || !L || !mapReady || !isLeafletMapAlive(map)) return;
 
       if (!showWarehouses) {
         if (warehouseLayerRef.current) {
@@ -450,9 +455,8 @@ export default function FleetMap({
         return;
       }
 
-      const L = (await import('leaflet')).default;
       const warehouses = await loadWarehouses();
-      if (cancelled || !mapRef.current) return;
+      if (cancelled || !isLeafletMapAlive(mapRef.current)) return;
 
       setWarehouseCount(warehouses.length);
 
@@ -476,8 +480,8 @@ export default function FleetMap({
         warehouseLayerRef.current = group;
       }
 
-      if (!map.hasLayer(warehouseLayerRef.current)) {
-        warehouseLayerRef.current.addTo(map);
+      if (isLeafletMapAlive(mapRef.current) && !mapRef.current.hasLayer(warehouseLayerRef.current)) {
+        warehouseLayerRef.current.addTo(mapRef.current);
       }
     })().catch(console.error);
 
@@ -491,7 +495,7 @@ export default function FleetMap({
   // ───────────────────────────────────────────────────────────────────────────
   const fitAllTrucks = useCallback(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!isLeafletMapAlive(map)) return;
     const locatedTrucks = trucks.filter(hasValidLocation);
     if (locatedTrucks.length === 0) return;
     const bounds = locatedTrucks.map((t) => [t.location!.latitude, t.location!.longitude] as [number, number]);

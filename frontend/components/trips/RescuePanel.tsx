@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/auth';
+import { guardLeafletMap, safeRemoveLeafletMap } from '@/lib/leaflet-safe';
 import { ErrorAlert, formatDateTime } from '@/components/ui/shared';
 
 type Coordinates = [number, number];
@@ -58,17 +59,18 @@ function RoutePreview({ coordinates }: { coordinates: Coordinates[] }) {
   const container = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!coordinates.length) return;
     let cancelled = false;
     let map: import('leaflet').Map | undefined;
     void import('leaflet').then(({ default: L }) => {
       if (cancelled || !container.current) return;
-      map = L.map(container.current, { attributionControl: false });
+      map = guardLeafletMap(L.map(container.current, { attributionControl: false }));
       const route = L.polyline(coordinates, { color: '#1d4ed8', weight: 4 }).addTo(map);
       L.circleMarker(coordinates[0], { color: '#1d4ed8', radius: 5 }).addTo(map).bindTooltip('Evaluated GPS origin');
       L.circleMarker(coordinates[coordinates.length - 1], { color: '#166534', radius: 5 }).addTo(map).bindTooltip('Road endpoint');
       map.fitBounds(route.getBounds(), { padding: [24, 24], maxZoom: 15 });
     });
-    return () => { cancelled = true; map?.remove(); };
+    return () => { cancelled = true; safeRemoveLeafletMap(map); };
   }, [coordinates]);
 
   return <div className="space-y-1">

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useLayoutEffect, useRef } from 'react';
+import { useEffect, useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useAuth, apiFetch } from '@/lib/auth';
 import { ApiResponseError } from '@/lib/api-client';
 import { useRouter } from 'next/navigation';
@@ -141,6 +141,7 @@ export default function TruckPanel() {
 
   // ── Core state ──
   const [truck, setTruck] = useState<any>(null);
+  const truckIdRef = useRef<string | null>(null);
   const [activeTrip, setActiveTrip] = useState<any>(null);
   const [issuesList, setIssuesList] = useState<any[]>([]);
   const [fetching, setFetching] = useState(true);
@@ -190,8 +191,9 @@ export default function TruckPanel() {
 
   // ─────────────────────────────────────────────────────────────────────────────
   // Telemetry fetch
-  const fetchTelemetry = useCallback(async () => {
-    if (!truck) {
+  const fetchTelemetry = useCallback(async (explicitTruckId?: string) => {
+    const targetTruckId = explicitTruckId ?? truckIdRef.current;
+    if (!targetTruckId) {
       setTelemetryData(null);
       setTelemetryError('');
       setTelemetryLoading(false);
@@ -213,7 +215,7 @@ export default function TruckPanel() {
     } finally {
       setTelemetryLoading(false);
     }
-  }, [truck]);
+  }, []);
 
   const fetchAll = useCallback(async (showLoading = true) => {
     if (showLoading) setFetching(true);
@@ -221,6 +223,7 @@ export default function TruckPanel() {
     try {
       const t = await apiFetch('/api/truck/my-truck');
       const resolvedTruck = t && typeof t === 'object' && 'truck' in t ? t.truck : t;
+      truckIdRef.current = resolvedTruck?.id ?? null;
       setTruck(resolvedTruck || null);
       if (!resolvedTruck) {
         setActiveTrip(null);
@@ -242,7 +245,7 @@ export default function TruckPanel() {
       setActiveTrip(resolvedTrip || null);
       setIssuesList(Array.isArray(iss) ? iss : []);
       setTempInput(String(resolvedTruck.target_temp_c));
-      await fetchTelemetry();
+      await fetchTelemetry(resolvedTruck.id);
     } catch (e: any) {
       setLoadError(e?.message || 'Could not load your assigned truck.');
     } finally {
@@ -251,16 +254,17 @@ export default function TruckPanel() {
   }, [fetchTelemetry]);
 
   useEffect(() => {
-    if (user?.role === 'truckUser') {
-      fetchAll();
-      const telemetryTimer = truck ? setInterval(() => fetchTelemetry(), 4000) : undefined;
-      const timer = setInterval(() => fetchAll(false), 30000);
-      return () => {
-        if (telemetryTimer) clearInterval(telemetryTimer);
-        clearInterval(timer);
-      };
-    }
-  }, [user, truck, fetchAll, fetchTelemetry]);
+    if (user?.role !== 'truckUser') return;
+    fetchAll(true);
+    const timer = setInterval(() => fetchAll(false), 30000);
+    return () => clearInterval(timer);
+  }, [user?.role, fetchAll]);
+
+  useEffect(() => {
+    if (user?.role !== 'truckUser' || !truck?.id) return;
+    const telemetryTimer = setInterval(() => fetchTelemetry(truck.id), 4000);
+    return () => clearInterval(telemetryTimer);
+  }, [user?.role, truck?.id, fetchTelemetry]);
 
   useEffect(() => {
     if (user?.role !== 'truckUser') return;
@@ -269,7 +273,7 @@ export default function TruckPanel() {
     });
     ['trip:assigned', 'trip:started', 'trip:completed', 'trip:update'].forEach((event) => socket.on(event, () => fetchAll(false)));
     return () => { socket.disconnect(); };
-  }, [user, fetchAll]);
+  }, [user?.role, fetchAll]);
 
   // ─────────────────────────────────────────────────────────────────────────────
   // ─────────────────────────────────────────────────────────────────────────────
@@ -464,7 +468,7 @@ export default function TruckPanel() {
       setShowAssignTrip(false);
       setTripForm({ origin: '', destination: '', cargo_type: 'Dairy', notes: '' });
       setOtherCargo('');
-      await fetchAll();
+      await fetchAll(false);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -478,7 +482,7 @@ export default function TruckPanel() {
     try {
       await apiFetch('/api/truck/start-trip', { method: 'POST' });
       setSuccess('Trip started successfully!');
-      await fetchAll();
+      await fetchAll(false);
     } catch (e: any) { setError(e.message); }
     finally { setSaving(false); }
   }
@@ -492,7 +496,7 @@ export default function TruckPanel() {
       setSuccess('Trip marked completed. Safe arrival!');
       setShowCompleteConfirm(false);
       stopGps();
-      await fetchAll();
+      await fetchAll(false);
     } catch (e: any) { setError(e.message); }
     finally { setSaving(false); }
   }
@@ -508,7 +512,7 @@ export default function TruckPanel() {
       });
       setSuccess(`Target temperature set to ${parsed}°C`);
       setShowTempForm(false);
-      fetchAll();
+      await fetchAll(false);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -523,7 +527,7 @@ export default function TruckPanel() {
       setSuccess('Issue reported to fleet manager.');
       setShowIssue(false);
       setIssueDesc('');
-      await fetchAll();
+      await fetchAll(false);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -532,7 +536,7 @@ export default function TruckPanel() {
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
-  const driverMapTruck: MapTruck | null = truck ? {
+  const driverMapTruck: MapTruck | null = useMemo(() => (truck ? {
     truck_id: truck.id,
     plate_number: truck.plate_number,
     status: truck.status,
@@ -542,7 +546,8 @@ export default function TruckPanel() {
       speed_kmh: gpsPosition.speed_kmh, heading: gpsPosition.heading ?? 0,
     } : null,
     active_trip: activeTrip,
-  } : null;
+  } : null), [truck, gpsStatus, gpsPosition, activeTrip]);
+  const fleetMapTrucks = useMemo(() => (driverMapTruck ? [driverMapTruck] : []), [driverMapTruck]);
   const shipmentRoute = useShipmentRoute(driverMapTruck);
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -796,27 +801,7 @@ export default function TruckPanel() {
               </div>
               <div className="w-full h-[280px]">
                 <FleetMap
-                  trucks={
-                    truck
-                      ? [
-                          {
-                            truck_id: truck.id,
-                            plate_number: truck.plate_number,
-                            status: truck.status,
-                            gps_status: gpsStatus === 'active' ? 'live' : 'no_data',
-                            location: gpsPosition
-                              ? {
-                                  latitude: gpsPosition.latitude,
-                                  longitude: gpsPosition.longitude,
-                                  speed_kmh: gpsPosition.speed_kmh,
-                                  heading: gpsPosition.heading ?? 0,
-                                }
-                              : null,
-                            active_trip: activeTrip,
-                          },
-                        ]
-                      : []
-                  }
+                  trucks={fleetMapTrucks}
                   routeCoordinates={shipmentRoute.coordinates}
                   remainingCoordinates={shipmentRoute.remainingCoordinates}
                   originCoords={shipmentRoute.originCoords}
