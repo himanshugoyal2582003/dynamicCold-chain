@@ -6,6 +6,7 @@ import {
 import { NeonService } from '../neon/neon.service';
 import * as bcrypt from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
+import { BrevoService } from '../integrations/brevo.service';
 
 export interface JwtPayload {
   sub: string;
@@ -18,7 +19,31 @@ export interface JwtPayload {
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly neonService: NeonService) {}
+  constructor(private readonly neonService: NeonService, private readonly brevoService: BrevoService) {}
+
+  async signup(data: { name: string; email: string; password: string; role: 'admin' | 'owner'; adminCode?: string }) {
+    if (!data.name?.trim() || !data.email?.trim() || !data.password || data.password.length < 8) {
+      throw new BadRequestException('Name, email, and a password of at least 8 characters are required.');
+    }
+    if (!['admin', 'owner'].includes(data.role)) throw new BadRequestException('Choose an admin or owner account.');
+    if (data.role === 'admin') {
+      const setupCode = process.env.ADMIN_SETUP_CODE?.trim();
+      if (!setupCode || !data.adminCode || data.adminCode !== setupCode) throw new UnauthorizedException('Invalid admin setup code.');
+    }
+    const sql = this.neonService.getSql();
+    if (!sql) throw new Error('Database not available');
+    const email = data.email.toLowerCase().trim();
+    const existing = await sql('SELECT id FROM users WHERE email = $1 LIMIT 1', [email]);
+    if (existing.length) throw new BadRequestException('An account with this email address already exists.');
+    const hash = await bcrypt.hash(data.password, 10);
+    const rows = await sql(`INSERT INTO users (name,email,password_hash,role) VALUES ($1,$2,$3,$4) RETURNING id,name,email,role`, [data.name.trim(), email, hash, data.role]);
+    const appUrl = (process.env.APP_URL || process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
+    const result = await this.brevoService.sendEmail({
+      to: email, toName: data.name.trim(), subject: 'Your ColdChain account is ready',
+      html: `<p>Hello ${data.name.trim().replace(/[&<>"']/g, '')},</p><p>Your ${data.role} account is ready. Sign in to open your account.</p><p><a href="${appUrl}/login?role=${data.role}">Open your ${data.role} portal</a></p>`,
+    });
+    return { user: rows[0], emailSent: result.sent };
+  }
 
   private getJwtSecret(): string {
     const secret = process.env.JWT_SECRET;

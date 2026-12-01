@@ -26,10 +26,15 @@ declare global {
 }
 
 export function extractJwtToken(req: Request): string | null {
-  // Authentication is intentionally cookie-only. Do not reintroduce bearer-token
-  // fallbacks here: browser-readable tokens defeat the httpOnly session boundary.
   if (req.cookies?.coldchain_token) {
     return req.cookies.coldchain_token;
+  }
+
+  // Native clients keep this short-lived token in OS-backed secure storage.
+  // The browser app continues to use its httpOnly cookie session.
+  const authorization = req.headers?.authorization;
+  if (typeof authorization === 'string' && /^Bearer\s+/i.test(authorization)) {
+    return authorization.replace(/^Bearer\s+/i, '').trim() || null;
   }
 
   return null;

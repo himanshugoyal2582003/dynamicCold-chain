@@ -29,10 +29,12 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   async login(
-    @Body() body: { email: string; password: string },
+    @Body() body: { email: string; password: string; role?: 'admin' | 'owner' | 'truckUser'; client?: 'mobile' },
     @Res({ passthrough: true }) res: Response,
   ) {
     const { token, user } = await this.authService.login(body.email, body.password);
+    if (body.role && body.role !== user.role) throw new UnauthorizedException('These credentials do not match the selected portal.');
+    if (body.client === 'mobile') return { success: true, user, accessToken: token };
     const cookieOptions = this.cookieOptions();
 
     // 1. Secure httpOnly Cookie
@@ -48,6 +50,11 @@ export class AuthController {
     });
 
     return { success: true, user };
+  }
+
+  @Post('signup')
+  async signup(@Body() body: { name: string; email: string; password: string; role: 'admin' | 'owner'; adminCode?: string }) {
+    return this.authService.signup(body);
   }
 
   @Post('logout')

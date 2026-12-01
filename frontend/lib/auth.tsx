@@ -21,7 +21,7 @@ export interface User {
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, role?: 'admin' | 'owner' | 'truckUser') => Promise<void>;
   logout: (reason?: string | any) => Promise<void>;
   refetch: () => Promise<void>;
   idleWarning: boolean;
@@ -146,10 +146,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [user, loading, pathname, router]);
 
-  async function login(email: string, password: string) {
+  async function login(email: string, password: string, role?: 'admin' | 'owner' | 'truckUser') {
     const data = await apiFetch('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, role }),
       redirectOnUnauthorized: false,
     });
     if (!data?.user) throw new Error('Sign in response did not contain a user profile.');

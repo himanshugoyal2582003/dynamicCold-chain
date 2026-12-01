@@ -1,10 +1,11 @@
 import { Injectable, BadRequestException, ConflictException, ForbiddenException, Logger } from '@nestjs/common';
 import { NeonService } from '../neon/neon.service';
+import { BrevoService } from '../integrations/brevo.service';
 
 @Injectable()
 export class AdminService {
   private readonly logger = new Logger(AdminService.name);
-  constructor(private readonly neonService: NeonService) {}
+  constructor(private readonly neonService: NeonService, private readonly brevoService: BrevoService) {}
 
   private get sql() {
     const s = this.neonService.getSql();
@@ -205,6 +206,8 @@ export class AdminService {
     }
     const assigned = results[4]?.[0];
     if (!assigned) throw new ForbiddenException('Truck or active driver is invalid for this assignment.');
+    const truck = await this.sql(`SELECT plate_number FROM trucks WHERE id=$1`, [truckId]);
+    if (assigned.email && truck[0]?.plate_number) void this.brevoService.sendTruckAssignedEmail({ email: assigned.email, name: assigned.name, plateNumber: truck[0].plate_number });
     return { success: true, driver: assigned };
   }
 
@@ -306,6 +309,7 @@ export class AdminService {
       `INSERT INTO users (name, email, password_hash, role, owner_id) VALUES ($1, $2, $3, 'truckUser', $4) RETURNING id, name, email, role, owner_id, created_at`,
       [name.trim(), cleanEmail, hash, owner_id],
     );
+    void this.brevoService.sendDriverAccountEmail({ email: rows[0].email, name: rows[0].name });
     return rows[0];
   }
 

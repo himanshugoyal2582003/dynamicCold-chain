@@ -4,9 +4,10 @@ const { CsrfMiddleware } = require('../dist/middlewares/csrf.middleware');
 const { IotController } = require('../dist/iot/iot.controller');
 
 async function run() {
-  // 1. Cookie-only JWT extraction
-  assert.strictEqual(extractJwtToken({ cookies: { coldchain_token: 'abc' } }), 'abc');
-  assert.strictEqual(extractJwtToken({ headers: { authorization: 'Bearer xyz' }, cookies: {} }), null);
+  // 1. Cookie + Bearer JWT extraction
+  assert.strictEqual(extractJwtToken({ cookies: { coldchain_token: 'abc' }, headers: {} }), 'abc');
+  assert.strictEqual(extractJwtToken({ headers: { authorization: 'Bearer xyz' }, cookies: {} }), 'xyz');
+  assert.strictEqual(extractJwtToken({ headers: {}, cookies: {} }), null);
 
   // 2. AuthGuardMiddleware missing cookie message
   const fakeAuth = { verifyToken: () => ({ sub: 'u1', role: 'truckUser', truckId: 't1' }) };
@@ -14,7 +15,7 @@ async function run() {
   const guardUnavailable = new AuthGuardMiddleware(fakeAuth, fakeNeonUnavailable);
 
   await assert.rejects(
-    () => guardUnavailable.use({ cookies: {} }, {}, () => {}),
+    () => guardUnavailable.use({ cookies: {}, headers: {} }, {}, () => {}),
     (err) => err.message.includes('coldchain_token cookie'),
   );
 

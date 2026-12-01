@@ -126,6 +126,23 @@ export class BrevoService {
     await this.sendEmail({ to: params.driverEmail, toName: params.driverName, subject, html });
   }
 
+  async sendDriverAccountEmail(params: { email: string; name: string; truckPlate?: string | null }) {
+    const appUrl = (process.env.APP_URL || process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
+    const plate = params.truckPlate ? `<p>Your assigned truck is <strong>${escapeHtml(params.truckPlate)}</strong>.</p>` : '';
+    return this.sendEmail({
+      to: params.email, toName: params.name, subject: 'Your ColdChain driver account is ready',
+      html: `<p>Hello ${escapeHtml(params.name)},</p><p>Your driver account (${escapeHtml(params.email)}) is ready. Use the password provided by your fleet owner to sign in.</p>${plate}<p><a href="${escapeHtml(appUrl)}/login?role=truckUser">Open your Driver Control Panel</a></p>`,
+    });
+  }
+
+  async sendTruckAssignedEmail(params: { email: string; name: string; plateNumber: string }) {
+    const appUrl = (process.env.APP_URL || process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
+    return this.sendEmail({
+      to: params.email, toName: params.name, subject: `Truck assigned: ${params.plateNumber}`,
+      html: `<p>Hello ${escapeHtml(params.name)},</p><p>Truck <strong>${escapeHtml(params.plateNumber)}</strong> has been assigned to your account.</p><p><a href="${escapeHtml(appUrl)}/login">Open your Driver Control Panel</a></p>`,
+    });
+  }
+
   async sendIssueReportedEmail(params: {
     ownerEmail: string;
     ownerName?: string;

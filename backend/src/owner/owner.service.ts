@@ -1,10 +1,11 @@
 import { Injectable, BadRequestException, ConflictException, ForbiddenException, Logger } from '@nestjs/common';
 import { NeonService } from '../neon/neon.service';
+import { BrevoService } from '../integrations/brevo.service';
 
 @Injectable()
 export class OwnerService {
   private readonly logger = new Logger(OwnerService.name);
-  constructor(private readonly neonService: NeonService) {}
+  constructor(private readonly neonService: NeonService, private readonly brevoService: BrevoService) {}
 
   private get sql() {
     const s = this.neonService.getSql();
@@ -149,6 +150,8 @@ export class OwnerService {
     const assigned = results[4]?.[0];
     if (!results[1]?.[0]?.valid) throw new ForbiddenException('Truck or active fleet driver is invalid for this assignment.');
     if (!assigned) throw new ForbiddenException('Truck or active fleet driver is invalid for this assignment.');
+    const truck = await this.sql(`SELECT plate_number FROM trucks WHERE id=$1`, [truckId]);
+    if (assigned.email && truck[0]?.plate_number) void this.brevoService.sendTruckAssignedEmail({ email: assigned.email, name: assigned.name, plateNumber: truck[0].plate_number });
     return { success: true, driver: assigned };
   }
 
@@ -235,6 +238,8 @@ export class OwnerService {
        RETURNING id, name, email, role, truck_id, owner_id`,
       [data.name.trim(), cleanEmail, hash, ownerId, data.truckId || null],
     );
+    const truck = data.truckId ? await this.sql(`SELECT plate_number FROM trucks WHERE id=$1 AND owner_id=$2`, [data.truckId, ownerId]) : [];
+    void this.brevoService.sendDriverAccountEmail({ email: rows[0].email, name: rows[0].name, truckPlate: truck[0]?.plate_number || null });
     return rows[0];
   }
 

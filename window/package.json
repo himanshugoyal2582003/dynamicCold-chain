@@ -1,0 +1,53 @@
+{
+  "name": "coldchain-windows",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ColdChain desktop app for Windows, powered by the existing Next.js frontend.",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build": "npm --prefix ../frontend run build && electron-builder --win nsis",
+    "pack": "npm --prefix ../frontend run build && electron-builder --dir --win"
+  },
+  "devDependencies": {
+    "electron": "^41.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.coldchain.desktop",
+    "productName": "ColdChain",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/.next/standalone",
+        "to": "frontend",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "../frontend/.next/static",
+        "to": "frontend/.next/static",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "../frontend/public",
+        "to": "frontend/public",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "target": ["nsis"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

@@ -15,11 +15,14 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [portal, setPortal] = useState<'admin' | 'owner' | 'truckUser'>('owner');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const reason = params.get('reason');
+      const requestedRole = params.get('role');
+      if (requestedRole === 'admin' || requestedRole === 'owner' || requestedRole === 'truckUser') setPortal(requestedRole);
       if (reason === 'idle') {
         setSessionNotice('⚠️ You were automatically signed out due to inactivity to protect fleet data.');
       } else if (reason === 'unauthorized') {
@@ -40,7 +43,7 @@ export default function LoginPage() {
     setError('');
     setSubmitting(true);
     try {
-      await login(email, password);
+      await login(email, password, portal);
     } catch (err: any) {
       const details = err instanceof ApiResponseError ? `${err.message} ${err.bodyExcerpt || ''}` : String(err?.message || '');
       if (err instanceof ApiResponseError && err.status === 401 && /deactivat|inactive/i.test(details)) {
@@ -121,11 +124,17 @@ export default function LoginPage() {
           </div>
 
           <h1 className="text-2xl font-semibold mb-1" style={{ color: 'var(--color-ink)' }}>
-            Sign in to Portal
+            {portal === 'truckUser' ? 'Driver sign in' : portal === 'admin' ? 'Admin sign in' : 'Owner sign in'}
           </h1>
           <p className="text-sm mb-6" style={{ color: 'var(--color-slate)' }}>
-            Access your fleet management dashboard.
+            Sign in to your {portal === 'truckUser' ? 'driver control panel' : `${portal} fleet portal`}.
           </p>
+
+          <div className="grid grid-cols-3 gap-2 mb-5" role="group" aria-label="Choose sign-in portal">
+            {([['admin', 'Admin'], ['owner', 'Owner'], ['truckUser', 'Driver']] as const).map(([value, label]) => (
+              <button key={value} type="button" onClick={() => setPortal(value)} className={portal === value ? 'btn-primary' : 'btn-ghost'}>{label}</button>
+            ))}
+          </div>
 
           {sessionNotice && (
             <div
@@ -179,8 +188,8 @@ export default function LoginPage() {
           </form>
 
           <p className="text-xs text-center mt-6" style={{ color: 'var(--color-slate)' }}>
-            Need a Fleet Owner or Admin account?{' '}
-            <Link href="/signup" className="font-semibold text-slate-800 hover:underline">
+            {portal === 'truckUser' ? 'Need a fleet account? ' : `Need a ${portal} account? `}
+            <Link href={`/signup?role=${portal === 'truckUser' ? 'owner' : portal}`} className="font-semibold text-slate-800 hover:underline">
               Create account →
             </Link>
           </p>
