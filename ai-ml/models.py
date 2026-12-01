@@ -26,7 +26,7 @@ class ShelfLifePredictionResponse(BaseModel):
     product_type: str
     baseline_shelf_life_hours: float
     predicted_remaining_hours: float
-    spoilage_risk_level: str  # LOW, MODERATE, HIGH, CRITICAL
+    spoilage_risk_level: str  # LOW, MODERATE, HIGH, CRITICAL, or UNASSESSED
     quality_retention_pct: float
     recommendation: str
     physics_remaining_hours: Optional[float] = None
@@ -34,6 +34,12 @@ class ShelfLifePredictionResponse(BaseModel):
     ml_residual_hours: Optional[float] = None
     model_type: Optional[str] = None
     data_gap: bool = False
+    estimated_remaining_shelf_life_hours: Optional[float] = None
+    prediction_interval: Optional[Dict] = None
+    uncertainty: Optional[Dict] = None
+    data_quality: Optional[Dict] = None
+    prediction_method: Optional[str] = None
+    prediction_timestamp: Optional[str] = None
 
 class ShipmentTelemetry(BaseModel):
     shipment_id: str
@@ -116,6 +122,12 @@ class ProcessedIoTTelemetry(BaseModel):
     shelf_life_model_type: Optional[str] = None
     data_gap: bool = False
     explanation: Optional[Dict] = None
+    estimated_remaining_shelf_life_hours: Optional[float] = None
+    prediction_interval: Optional[Dict] = None
+    uncertainty: Optional[Dict] = None
+    data_quality: Optional[Dict] = None
+    prediction_method: Optional[str] = None
+    prediction_timestamp: Optional[str] = None
     timestamp: str
 
 class InsurancePricingRequest(BaseModel):

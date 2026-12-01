@@ -291,6 +291,7 @@ if data and "latest" in data:
                 st.progress(pred["quality_retention_pct"] / 100.0, text=f"Quality Retention: {pred['quality_retention_pct']}%")
                 st.markdown(f"**Risk Level:** `{pred['spoilage_risk_level']}`")
                 st.markdown(f"**Remaining Shelf Life:** `{pred['predicted_remaining_hours']} hours` (from {pred['baseline_shelf_life_hours']}h baseline)")
+                st.warning("Prediction range unavailable; confidence is LOW because this physics configuration has no calibrated interval. Do not use the point estimate as evidence of safety.")
                 st.info(f"💡 **AI Recommendation:** {pred['recommendation']}")
         except Exception:
             st.warning("Could not reach predictive AI model endpoint.")

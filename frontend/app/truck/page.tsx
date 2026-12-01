@@ -738,6 +738,12 @@ export default function TruckPanel() {
                           </strong>
                         </div>
                       </div>
+                      <div className="rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">
+                        Estimated remaining shelf life: {telemetryData.latest.estimated_remaining_shelf_life_hours ?? telemetryData.latest.shelf_life_remaining_hours ?? 'Unavailable'} hrs · Confidence: {(telemetryData.latest.uncertainty?.confidence || 'low').toUpperCase()}
+                        <p>Reliable prediction range unavailable; no calibrated interval is available.</p>
+                        <p>Do not treat a positive point estimate as evidence that the shipment is safe.</p>
+                        {(telemetryData.latest.uncertainty?.reasons || telemetryData.latest.data_quality?.reasons || []).slice(0, 2).map((reason: string, index: number) => <p key={index}>{reason}</p>)}
+                      </div>
                       {(telemetryData.latest.data_gap || telemetryData.latest.shelf_life_model_type === 'Physics-Q10-MissingShipmentId') && (
                         <p className="text-xs text-amber-800">Thermal history is incomplete or has no shipment identity. Shelf-life output is not a validated live estimate.</p>
                       )}
@@ -1078,6 +1084,12 @@ export default function TruckPanel() {
                       <span className="text-slate-500 block">Logging</span>
                       <strong className="text-sm text-emerald-700">15 min</strong>
                     </div>
+                  </div>
+                  <div className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">
+                    Estimated remaining shelf life: {telemetryData.latest.estimated_remaining_shelf_life_hours ?? telemetryData.latest.shelf_life_remaining_hours ?? 'Unavailable'} hrs · Confidence: {(telemetryData.latest.uncertainty?.confidence || 'low').toUpperCase()}
+                    <p>Reliable prediction range unavailable; no calibrated interval is available.</p>
+                    <p>Do not treat a positive point estimate as evidence that the shipment is safe.</p>
+                    {(telemetryData.latest.uncertainty?.reasons || telemetryData.latest.data_quality?.reasons || []).slice(0, 2).map((reason: string, index: number) => <p key={index}>{reason}</p>)}
                   </div>
                   {(telemetryData.latest.data_gap || telemetryData.latest.shelf_life_model_type === 'Physics-Q10-MissingShipmentId') && (
                     <p className="mt-2 text-xs text-amber-800">Thermal history incomplete or shipment identity unavailable; do not rely on this estimate.</p>

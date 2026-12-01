@@ -153,19 +153,19 @@ class ColdChainLSTMEngine:
         rsl_hours = physics["physics_remaining_hours"]
         quality_pct = physics["quality_retention_pct"]
 
-        if spoilage_risk >= 0.75 or (physics_available and quality_pct < 30.0) or abs_dev >= tolerance * 3.0:
+        if spoilage_risk >= 0.75 or abs_dev >= tolerance * 3.0:
             risk_level = "CRITICAL"
             env_condition = "BAD_CRITICAL"
             route_rec = "Critical spoilage risk. Review cargo rescue with dispatch."
             reroute_suggested = True
             alert_msg = f"Critical temperature excursion: {temperature:.1f} C differs from target {eff_target:.1f} C."
-        elif spoilage_risk >= 0.45 or (physics_available and quality_pct < 60.0) or abs_dev >= tolerance * 2.0:
+        elif spoilage_risk >= 0.45 or abs_dev >= tolerance * 2.0:
             risk_level = "HIGH"
             env_condition = "BAD_EXCURSION"
             route_rec = "High spoilage risk. Review cargo rescue with dispatch."
             reroute_suggested = True
             alert_msg = f"Temperature {temperature:.1f} C is outside the safe range around target {eff_target:.1f} C."
-        elif spoilage_risk >= 0.25 or (physics_available and quality_pct < 80.0) or abs_dev > tolerance or door_open:
+        elif spoilage_risk >= 0.25 or abs_dev > tolerance or door_open:
             risk_level = "MODERATE"
             env_condition = "MODERATE_DRIFT"
             route_rec = "MODERATE RISK (LSTM): Minor temperature drift. Verify refrigeration unit and prioritize route."
@@ -237,6 +237,8 @@ class ColdChainLSTMEngine:
             "ml_residual_hours": None,
             "shelf_life_model_type": "Physics-Q10-Experimental" if physics_available else "Physics-Q10-MissingShipmentId",
             "data_gap": physics["data_gap"],
+            "_sensor_interval_seconds": physics.get("interval_seconds"),
+            "_temperature_change_c": physics.get("temperature_change_c"),
             "good_env_rsl_hours": good_env_rsl,
             "bad_env_rsl_hours": bad_env_rsl,
             "environment_condition": env_condition,

@@ -9,11 +9,17 @@ import { useAuth } from '@/lib/auth';
 import RiskExplanationPanel, { RiskExplanation } from './RiskExplanationPanel';
 
 type Truck={id:string;plate_number:string};
+type DataQuality={status:string;missing_features?:string[];stale_sensors?:string[];invalid_sensors?:string[];
+  inconsistent_sensors?:string[];out_of_distribution_inputs?:string[];last_valid_reading_age_seconds?:number|null;reasons?:string[]};
+type ShelfLifeUncertainty={status:string;confidence:string;lower_hours?:number|null;upper_hours?:number|null;
+  coverage?:number|null;calibrated:boolean;width_hours?:number|null;method?:string|null;prediction_method?:string;reasons?:string[]};
 type Telemetry={timestamp:string;received_at?:string;source?:string;model_type?:string;shelf_life_model_type?:string;
   temperature:number;target_temp:number;humidity:number;door_open:boolean;spoilage_risk:number;
   shelf_life_remaining_hours:number;physics_remaining_hours?:number|null;equivalent_age_hours?:number|null;
   ml_residual_hours?:number|null;quality_retention_pct?:number;data_gap?:boolean;alert_message?:string;
-  spoilage_risk_level?:string;explanation?:RiskExplanation};
+  spoilage_risk_level?:string;explanation?:RiskExplanation;estimated_remaining_shelf_life_hours?:number;
+  prediction_interval?:{lower_hours?:number|null;upper_hours?:number|null;coverage?:number|null;calibrated?:boolean};
+  uncertainty?:ShelfLifeUncertainty;data_quality?:DataQuality;prediction_method?:string;prediction_timestamp?:string};
 type InsuranceResult={truckId?:string;risk_score:number;risk_tier:string;explanation?:RiskExplanation};
 type Assessment={severity:string;score:number|null;last_observed_at:string;model_version:string;factors:{code:string;points:number}[]};
 type Trip={id:string;plate_number:string;status:string;truck_id:string};
@@ -101,7 +107,20 @@ export default function IntelligenceDashboard({role}:{role:'owner'|'admin'}) {
           <h2 className="font-semibold">Spoilage prediction and observed context</h2>
           {reading ? <>
             <p>{reading.model_type??'Model unavailable'} · reported source {reading.source??'unknown'} · observed {date(reading.timestamp)}</p>
-            <p>{Date.now()-Date.parse(reading.timestamp)>120000 ? 'Stale observation' : 'Recent observation'} · Risk {Math.round(reading.spoilage_risk*100)}% · estimated shelf life {reading.shelf_life_remaining_hours} h</p>
+            <p>{reading.data_quality?.status === 'stale' ? 'Stale observation' : 'Observation'} · Risk {Math.round(reading.spoilage_risk*100)}% · estimated shelf life {reading.shelf_life_remaining_hours} h</p>
+            <div className="rounded border border-amber-300 bg-amber-50 p-3">
+              <p className="font-semibold text-amber-950">Estimated remaining shelf life: {reading.estimated_remaining_shelf_life_hours ?? reading.shelf_life_remaining_hours} h</p>
+              {reading.prediction_interval?.calibrated && reading.prediction_interval.lower_hours != null && reading.prediction_interval.upper_hours != null
+                ? <p>Prediction range: {reading.prediction_interval.lower_hours}–{reading.prediction_interval.upper_hours} h ({Math.round((reading.prediction_interval.coverage ?? 0)*100)}% calibrated coverage)</p>
+                : <p>Reliable prediction range unavailable; no calibrated interval is available.</p>}
+              <p>Confidence: {(reading.uncertainty?.confidence ?? 'low').toUpperCase()} · data quality: {reading.data_quality?.status ?? 'unknown'} · method: {reading.prediction_method ?? reading.shelf_life_model_type ?? 'unknown'}</p>
+              <p className="text-xs">Observation timestamp: {date(reading.timestamp)} · prediction generated: {date(reading.prediction_timestamp ?? reading.timestamp)}
+                {reading.data_quality?.last_valid_reading_age_seconds != null
+                  ? ` · ${Math.round(reading.data_quality.last_valid_reading_age_seconds)} seconds old` : ''}</p>
+              {!!reading.uncertainty?.reasons?.length && <ul className="list-disc pl-5 text-xs">{reading.uncertainty.reasons.map((reason,index)=><li key={index}>{reason}</li>)}</ul>}
+              {!!reading.data_quality?.reasons?.length && <ul className="list-disc pl-5 text-xs">{reading.data_quality.reasons.map((reason,index)=><li key={index}>{reason}</li>)}</ul>}
+              <p className="mt-1 text-xs font-medium">Do not treat a positive point estimate as evidence that the shipment is safe.</p>
+            </div>
             <RiskExplanationPanel title="Spoilage risk" riskScore={reading.spoilage_risk*100} riskTier={reading.spoilage_risk_level} explanation={reading.explanation}/>
             <p>Physics baseline {reading.physics_remaining_hours ?? 'unavailable'} h · residual correction {reading.ml_residual_hours ?? 'not trained'} h · final {reading.shelf_life_remaining_hours} h · model {reading.shelf_life_model_type ?? 'unknown'}</p>
             <p className={reading.data_gap ? 'font-semibold text-amber-700' : 'text-slate-600'}>Data quality: {reading.data_gap ? 'gap, ordering issue, or missing shipment identity' : 'no detected interval gap'} · source {reading.source ?? 'unknown'}{reading.source === 'fallback' ? ' (simulated)' : ''}</p>

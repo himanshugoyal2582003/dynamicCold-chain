@@ -56,6 +56,56 @@ train/validation/test sets, and evaluate calibration/error by product and
 excursion regime before enabling a residual model. Never generate residual
 labels from the simulator or the existing LSTM's own predictions.
 
+## Prediction uncertainty and sensor quality
+
+The API preserves its existing point-estimate fields and adds an optional
+`prediction_interval`, `uncertainty`, `data_quality`, `prediction_method`, and
+`prediction_timestamp`. The current deployment reports no numeric prediction
+bounds and no coverage percentage: repository training data is synthetic, and
+there are no genuine shipment-level observed-remaining-life labels or held-out
+calibration data. `calibrated` is therefore false, interval bounds and coverage
+are null, and confidence is qualitatively `low`. This is not an assertion that
+the shelf-life point estimate is safe or likely to be correct.
+
+The separate uncertainty utility only allows an interval to be exposed when a
+calibrated, validated method, its coverage, and ordered bounds containing the
+point estimate are all explicitly supplied. For such a future interval, good
+sensor quality and a range width no greater than 25% of the estimate (with a
+one-hour floor) maps to `high`; widths below 50% map to `moderate`; wider ranges
+map to `low`. Any non-good data quality caps confidence at moderate, while
+invalid or stale data caps it at low. These are user-interface policy
+thresholds, not statistically calibrated confidence probabilities.
+
+Data quality is assessed only from the current observation and already-seen
+thermal state. The provisional defaults mark readings older than 300 seconds
+stale, flag a temperature change over 8 C in at most 300 seconds as potentially
+inconsistent, and flag a temperature-target deviation over 50 C as outside the
+configured input range. They are configurable with
+`SHELF_LIFE_TELEMETRY_STALE_SECONDS`, `SHELF_LIFE_MAX_TEMP_JUMP_C`,
+`SHELF_LIFE_TEMP_JUMP_WINDOW_SECONDS`, and
+`SHELF_LIFE_MAX_TRAINING_DEVIATION_C`. These defaults need validation against
+the deployed sensor sampling cadence and product-specific operating ranges.
+Missing door-open history is reported, but the legacy risk model still accepts
+its backward-compatible default; it does not have a missingness feature.
+Multiple independent sensors are not available in this inference payload, so
+cross-device disagreement cannot currently be assessed. The range-based checks
+are simple safeguards, not a formal out-of-distribution detector.
+
+Do not treat a positive point estimate, a qualitative confidence category, or
+the experimental Q10 calculation as evidence of food safety. A prediction
+interval is a range for an individual outcome at its stated calibrated
+coverage; it is distinct from a confidence interval for a population/model
+parameter. Explanation output describes model influence and does not establish
+causation.
+
+To support calibrated intervals, collect timestamped, quality-controlled
+observations with genuine remaining-life outcomes. Split data by shipment and
+time before model fitting/calibration, reserve an untouched evaluation set,
+and report empirical coverage and interval width across products and excursion
+conditions. Do not calibrate with simulator output or reuse base-model training
+samples as calibration data. No calibration/training procedure is currently
+enabled for prediction intervals.
+
 ## Running
 
 From ai-ml, install requirements.txt, then run

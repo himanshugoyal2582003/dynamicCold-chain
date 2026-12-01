@@ -131,13 +131,19 @@ class ThermalAgeTracker:
 
         state = self._states.get(key)
         gap = state is None
+        interval_seconds = None
+        temperature_change_c = None
         if state is None:
             state = ThermalState(observed_at, temp, 0.0, baseline, reference, factor)
             self._states[key] = state
         elif observed_at < state.timestamp:
             gap = True
+            interval_seconds = (observed_at - state.timestamp).total_seconds()
+            temperature_change_c = abs(temp - state.temperature)
         elif observed_at > state.timestamp:
             elapsed = (observed_at - state.timestamp).total_seconds() / 3600.0
+            interval_seconds = elapsed * 3600.0
+            temperature_change_c = abs(temp - state.temperature)
             gap = elapsed > self.large_gap_hours
             # Trapezoidal integration of the rate across consecutive readings.
             state.equivalent_age_hours += elapsed * (
@@ -149,6 +155,9 @@ class ThermalAgeTracker:
             state.reference_temperature = reference
             state.q10 = factor
             state.baseline_hours = baseline
+        else:
+            interval_seconds = 0.0
+            temperature_change_c = abs(temp - state.temperature)
         self._states.move_to_end(key)
         while len(self._states) > self.max_shipments:
             evicted, _ = self._states.popitem(last=False)
@@ -176,4 +185,6 @@ class ThermalAgeTracker:
             "physics_remaining_hours": remaining,
             "quality_retention_pct": quality,
             "data_gap": gap,
+            "interval_seconds": interval_seconds,
+            "temperature_change_c": temperature_change_c,
         }

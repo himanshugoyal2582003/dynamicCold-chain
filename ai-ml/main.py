@@ -23,6 +23,46 @@ from models import (
 from simulator import fleet_manager, resolve_product_profile
 from lstm_engine import lstm_engine
 from telemetry_outbox import TelemetryOutbox, QueueFull
+from prediction_uncertainty import assess_sensor_data_quality, estimate_prediction_uncertainty
+
+
+def attach_shelf_life_uncertainty(
+    prediction: Dict, *, temperature, humidity, target_temperature, door_open,
+    product_type, timestamp, timestamp_provided: bool,
+) -> Dict:
+    quality = assess_sensor_data_quality(
+        temperature=temperature,
+        humidity=humidity,
+        target_temperature=target_temperature,
+        door_open=door_open,
+        product_type=product_type,
+        timestamp=timestamp,
+        timestamp_provided=timestamp_provided,
+        thermal_data_gap=bool(prediction.get("data_gap")),
+        interval_seconds=prediction.pop("_sensor_interval_seconds", None),
+        temperature_change_c=prediction.pop("_temperature_change_c", None),
+    )
+    prediction_method = prediction.get("shelf_life_model_type") or "unknown"
+    point = float(prediction["shelf_life_remaining_hours"])
+    uncertainty = estimate_prediction_uncertainty(
+        point, prediction_method, quality, calibrated=False, model_validated=False,
+    )
+    prediction.update({
+        "estimated_remaining_shelf_life_hours": point,
+        "prediction_interval": {
+            "lower_hours": None,
+            "upper_hours": None,
+            "coverage": None,
+            "calibrated": False,
+            "method": None,
+            "unit": "hours",
+        },
+        "uncertainty": uncertainty,
+        "data_quality": quality,
+        "prediction_method": prediction_method,
+        "prediction_timestamp": timestamp,
+    })
+    return prediction
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("coldchain-aiml")
@@ -224,6 +264,11 @@ def get_truck_telemetry(
         shipment_id=latest.shipment_id,
         timestamp=latest.timestamp,
     )
+    attach_shelf_life_uncertainty(
+        lstm_out, temperature=latest.temperature, humidity=latest.humidity,
+        target_temperature=latest.target_temp, door_open=latest.door_open,
+        product_type=latest.product_type, timestamp=latest.timestamp, timestamp_provided=True,
+    )
     latest_dict.update({
         "anomaly_score": lstm_out["spoilage_risk"],
         "spoilage_risk_level": lstm_out["spoilage_risk_level"],
@@ -240,6 +285,12 @@ def get_truck_telemetry(
         "shelf_life_model_type": lstm_out["shelf_life_model_type"],
         "data_gap": lstm_out["data_gap"],
         "explanation": lstm_out["explanation"],
+        "estimated_remaining_shelf_life_hours": lstm_out["estimated_remaining_shelf_life_hours"],
+        "prediction_interval": lstm_out["prediction_interval"],
+        "uncertainty": lstm_out["uncertainty"],
+        "data_quality": lstm_out["data_quality"],
+        "prediction_method": lstm_out["prediction_method"],
+        "prediction_timestamp": lstm_out["prediction_timestamp"],
     })
     return {
         "latest": latest_dict,
@@ -278,18 +329,39 @@ def predict_shelf_life(req: ShelfLifePredictionRequest):
 
     quality_pct = round(max(0.0, min(100.0, (remaining / base_hours) * 100.0)), 1)
 
-    if quality_pct >= 85.0:
-        risk = "LOW"
-        rec = "Cargo quality is pristine. Normal delivery priority recommended."
-    elif quality_pct >= 60.0:
-        risk = "MODERATE"
-        rec = "Minor thermal stress detected. Prioritize unloading at arrival dock."
-    elif quality_pct >= 30.0:
-        risk = "HIGH"
-        rec = "Significant degradation. Fast-track quality inspection and rapid cold-store transfer."
-    else:
-        risk = "CRITICAL"
-        rec = "Critical spoilage threshold exceeded. Mandatory lab QA verification before distribution."
+    risk = "UNASSESSED"
+    rec = "This experimental point estimate is not a safety assessment. Review sensor history and follow cold-chain operating procedures."
+    data_quality = {
+        "status": "degraded",
+        "missing_features": ["timestamped_temperature_history", "door_open_history"],
+        "stale_sensors": [],
+        "invalid_sensors": [],
+        "inconsistent_sensors": [],
+        "out_of_distribution_inputs": [],
+        "last_valid_reading_age_seconds": None,
+        "reasons": ["Planning request does not contain timestamped shipment sensor history"],
+    }
+    for feature, value, low, high in (
+        ("average_temperature", req.average_temp, -80.0, 60.0),
+        ("maximum_temperature", req.max_temp, -80.0, 60.0),
+        ("humidity", req.humidity, 0.0, 100.0),
+    ):
+        if not low <= value <= high:
+            data_quality["invalid_sensors"].append(feature)
+            data_quality["reasons"].append(f"{feature.replace('_', ' ').title()} is outside the supported sensor range")
+    if req.max_temp < req.average_temp:
+        data_quality["inconsistent_sensors"].append("temperature_summary")
+        data_quality["reasons"].append("Maximum temperature is below average temperature")
+    if data_quality["invalid_sensors"]:
+        data_quality["status"] = "invalid"
+    interval = {
+        "lower_hours": None, "upper_hours": None, "coverage": None,
+        "calibrated": False, "method": None, "unit": "hours",
+    }
+    uncertainty = estimate_prediction_uncertainty(
+        remaining, "Physics-Q10-Experimental", data_quality,
+        calibrated=False, model_validated=False,
+    )
 
     return ShelfLifePredictionResponse(
         product_type=req.product_type,
@@ -303,6 +375,12 @@ def predict_shelf_life(req: ShelfLifePredictionRequest):
         model_type="Physics-Q10-Experimental",
         ml_residual_hours=None,
         data_gap=True,
+        estimated_remaining_shelf_life_hours=round(remaining, 1),
+        prediction_interval=interval,
+        uncertainty=uncertainty,
+        data_quality=data_quality,
+        prediction_method="Physics-Q10-Experimental",
+        prediction_timestamp=datetime.now(timezone.utc).isoformat(),
     )
 
 # --- IoT Telemetry Processing Pipeline ---
@@ -363,8 +441,15 @@ def process_telemetry(req: RawIoTTelemetry, identifier: str | None = None, recor
         door_open=bool(req.door_open),
         speed_kmh=speed,
         shipment_id=req.shipment_id,
-        timestamp=ts,
+        timestamp=ts if req.timestamp is not None else None,
         record_history=record_history,
+    )
+    attach_shelf_life_uncertainty(
+        lstm_out, temperature=req.temperature, humidity=req.humidity,
+        target_temperature=target_temp,
+        door_open=req.door_open if "door_open" in req.model_fields_set else None,
+        product_type=req.product_type, timestamp=ts,
+        timestamp_provided=req.timestamp is not None,
     )
 
     processed = ProcessedIoTTelemetry(
@@ -408,6 +493,12 @@ def process_telemetry(req: RawIoTTelemetry, identifier: str | None = None, recor
         shelf_life_model_type=lstm_out["shelf_life_model_type"],
         data_gap=lstm_out["data_gap"],
         explanation=lstm_out["explanation"],
+        estimated_remaining_shelf_life_hours=lstm_out["estimated_remaining_shelf_life_hours"],
+        prediction_interval=lstm_out["prediction_interval"],
+        uncertainty=lstm_out["uncertainty"],
+        data_quality=lstm_out["data_quality"],
+        prediction_method=lstm_out["prediction_method"],
+        prediction_timestamp=lstm_out["prediction_timestamp"],
         timestamp=ts,
     )
 

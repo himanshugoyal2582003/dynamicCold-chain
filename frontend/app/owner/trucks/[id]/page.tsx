@@ -609,6 +609,15 @@ export default function TruckDetail() {
                   <span className="text-[11px] text-slate-600 block mt-1">
                     Final: {iotTelemetry.shelf_life_remaining_hours}h · residual: {iotTelemetry.ml_residual_hours ?? 'not trained'} · {iotTelemetry.shelf_life_model_type || 'model unavailable'}
                   </span>
+                  <div className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">
+                    <span className="font-semibold">Estimated remaining shelf life: {iotTelemetry.estimated_remaining_shelf_life_hours ?? iotTelemetry.shelf_life_remaining_hours}h · Confidence: {(iotTelemetry.uncertainty?.confidence || 'low').toUpperCase()}</span>
+                    {iotTelemetry.prediction_interval?.calibrated && Number.isFinite(iotTelemetry.prediction_interval.lower_hours) && Number.isFinite(iotTelemetry.prediction_interval.upper_hours)
+                      ? <span className="block">Prediction range: {iotTelemetry.prediction_interval.lower_hours}–{iotTelemetry.prediction_interval.upper_hours}h</span>
+                      : <span className="block">Reliable prediction range unavailable; no calibrated interval is available.</span>}
+                    <span className="block">Data quality: {iotTelemetry.data_quality?.status || 'unknown'} · observation timestamp: {iotTelemetry.timestamp}</span>
+                    {(iotTelemetry.uncertainty?.reasons || iotTelemetry.data_quality?.reasons || []).slice(0, 3).map((reason: string, index: number) => <span className="block" key={index}>{reason}</span>)}
+                    <span className="block font-medium">A positive point estimate is not evidence that this shipment is safe.</span>
+                  </div>
                   {(iotTelemetry.data_gap || !iotTelemetry.shipment_id) && (
                     <span className="text-[11px] font-medium text-amber-800 block mt-1">Incomplete thermal history or missing shipment identity; estimate is not validated.</span>
                   )}

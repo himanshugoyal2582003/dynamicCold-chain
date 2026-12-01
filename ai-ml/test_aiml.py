@@ -2,7 +2,7 @@ import unittest
 
 import main as aiml_main
 from lstm_engine import lstm_engine
-from models import InsurancePricingRequest
+from models import InsurancePricingRequest, ShelfLifePredictionRequest
 from models import ProcessedIoTTelemetry, RawIoTTelemetry
 from datetime import datetime, timezone
 
@@ -97,6 +97,24 @@ class TestColdChainAIML(unittest.TestCase):
         self.assertIsInstance(result, ProcessedIoTTelemetry)
         self.assertEqual(result.explanation["status"], "available")
         self.assertAlmostEqual(result.explanation["prediction_score"], result.spoilage_risk)
+        self.assertEqual(result.estimated_remaining_shelf_life_hours, result.shelf_life_remaining_hours)
+        self.assertEqual(result.prediction_interval["calibrated"], False)
+        self.assertIsNone(result.prediction_interval["lower_hours"])
+        self.assertEqual(result.uncertainty["status"], "unavailable")
+        self.assertEqual(result.uncertainty["confidence"], "low")
+        self.assertEqual(result.data_quality["status"], "stale")
+        self.assertEqual(result.prediction_method, result.shelf_life_model_type)
+
+    def test_stateless_shelf_life_response_keeps_legacy_fields_and_no_fake_interval(self):
+        result = aiml_main.predict_shelf_life(ShelfLifePredictionRequest(
+            product_type="Dairy", average_temp=4, max_temp=5,
+            humidity=65, transit_duration_hours=2,
+        ))
+        self.assertEqual(result.predicted_remaining_hours, result.estimated_remaining_shelf_life_hours)
+        self.assertEqual(result.spoilage_risk_level, "UNASSESSED")
+        self.assertIsNone(result.prediction_interval["coverage"])
+        self.assertIsNone(result.prediction_interval["upper_hours"])
+        self.assertEqual(result.uncertainty["confidence"], "low")
 
 
 if __name__ == "__main__":
