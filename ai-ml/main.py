@@ -239,6 +239,7 @@ def get_truck_telemetry(
         "ml_residual_hours": lstm_out["ml_residual_hours"],
         "shelf_life_model_type": lstm_out["shelf_life_model_type"],
         "data_gap": lstm_out["data_gap"],
+        "explanation": lstm_out["explanation"],
     })
     return {
         "latest": latest_dict,
@@ -406,6 +407,7 @@ def process_telemetry(req: RawIoTTelemetry, identifier: str | None = None, recor
         ml_residual_hours=lstm_out["ml_residual_hours"],
         shelf_life_model_type=lstm_out["shelf_life_model_type"],
         data_gap=lstm_out["data_gap"],
+        explanation=lstm_out["explanation"],
         timestamp=ts,
     )
 

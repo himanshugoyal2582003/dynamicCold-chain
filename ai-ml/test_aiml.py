@@ -44,6 +44,14 @@ class TestColdChainAIML(unittest.TestCase):
         self.assertGreaterEqual(sp["spoilage_risk"], 0.0)
         self.assertLessEqual(sp["spoilage_risk"], 1.0)
         self.assertIn(sp["spoilage_risk_level"], ["LOW", "MODERATE", "HIGH", "CRITICAL"])
+        self.assertEqual(sp["explanation"]["status"], "available")
+        self.assertAlmostEqual(sp["explanation"]["prediction_score"], sp["spoilage_risk"])
+        self.assertEqual(sp["explanation"]["explained_output"], "spoilage_risk")
+        if sp["explanation"]["top_factors"]:
+            self.assertEqual(
+                all("shap_value" in item for item in sp["explanation"]["top_factors"]),
+                sp["explanation"]["method"].startswith("SHAP "),
+            )
 
         req = InsurancePricingRequest(
             truck_id="unit-test-truck",
@@ -59,6 +67,14 @@ class TestColdChainAIML(unittest.TestCase):
         self.assertGreater(ins.current_price, 0)
         self.assertGreaterEqual(ins.risk_score, 5.0)
         self.assertLessEqual(ins.risk_score, 95.0)
+        self.assertEqual(ins.explanation["status"], "available")
+        self.assertAlmostEqual(ins.explanation["prediction_score"], ins.risk_score)
+        self.assertEqual(ins.explanation["explained_output"], "insurance_risk_score")
+        if ins.explanation["top_factors"]:
+            self.assertEqual(
+                all("shap_value" in item for item in ins.explanation["top_factors"]),
+                ins.explanation["method"].startswith("SHAP "),
+            )
         self.assertEqual(sp["shelf_life_model_type"], "Physics-Q10-MissingShipmentId")
         self.assertIsNone(sp["ml_residual_hours"])
         self.assertTrue(sp["data_gap"])
@@ -79,6 +95,8 @@ class TestColdChainAIML(unittest.TestCase):
         self.assertIsNone(result.gps["lat"])
         self.assertIsNone(result.gps["lng"])
         self.assertIsInstance(result, ProcessedIoTTelemetry)
+        self.assertEqual(result.explanation["status"], "available")
+        self.assertAlmostEqual(result.explanation["prediction_score"], result.spoilage_risk)
 
 
 if __name__ == "__main__":

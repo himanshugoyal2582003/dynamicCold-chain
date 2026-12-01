@@ -15,6 +15,7 @@ import torch
 from train_lstm import SpoilageLSTM, InsuranceLSTM, SEQ_LEN
 from simulator import resolve_product_profile
 from physics_shelf_life import ThermalAgeTracker
+from xai import ExplainabilityService, SpoilageRiskOutput, InsuranceRiskOutput
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ARTIFACTS_DIR = os.path.join(BASE_DIR, "artifacts")
@@ -26,6 +27,13 @@ class ColdChainLSTMEngine:
     def __init__(self):
         self.spoilage_model = SpoilageLSTM()
         self.insurance_model = InsuranceLSTM()
+        self.spoilage_risk_output = SpoilageRiskOutput(self.spoilage_model)
+        self.insurance_risk_output = InsuranceRiskOutput(self.insurance_model)
+        try:
+            shap_samples = int(os.getenv("XAI_SHAP_SAMPLES", "64"))
+        except ValueError:
+            shap_samples = 64
+        self.explainability = ExplainabilityService(shap_samples=shap_samples)
         self.spoilage_loaded = False
         self.insurance_loaded = False
         self.truck_sequences: Dict[str, deque] = {}
@@ -170,6 +178,42 @@ class ColdChainLSTMEngine:
             reroute_suggested = False
             alert_msg = None
 
+        if self.spoilage_loaded:
+            spoilage_explanation = self.explainability.explain_sequence(
+                "spoilage", self.spoilage_risk_output, seq_tensor.numpy(),
+                np.asarray([[good_step] * SEQ_LEN], dtype=np.float32),
+                [
+                    "temperature_deviation_scaled", "absolute_temperature_deviation_scaled",
+                    "humidity_scaled", "door_open", "speed_scaled",
+                    "temperature_tolerance_scaled", "baseline_shelf_life_scaled",
+                    "spoilage_rate_multiplier_scaled",
+                ],
+                spoilage_risk, "PyTorch-SpoilageLSTM", "spoilage_risk", "risk probability",
+            )
+        else:
+            rule_features = np.asarray([abs_dev, tolerance, float(door_open)], dtype=np.float64)
+
+            def spoilage_rule(features):
+                deviation, allowed, opened = features
+                excess = max(0.0, deviation - allowed)
+                score = float(np.clip(
+                    (excess / max(1.0, allowed * 3.0)) * 0.9 + (0.25 if opened >= 0.5 else 0.0),
+                    0.04, 0.99,
+                ))
+                if deviation > allowed * 3.0:
+                    score = max(score, 0.85)
+                elif deviation > allowed * 2.0:
+                    score = max(score, 0.55)
+                elif opened >= 0.5:
+                    score = max(score, 0.35)
+                return float(np.clip(score, 0.04, 0.99))
+
+            spoilage_explanation = self.explainability.explain_rule(
+                "Kinetic-Fallback", "spoilage_risk", spoilage_risk,
+                ["absolute_temperature_deviation_c", "temperature_tolerance_c", "door_open"],
+                rule_features, [0.0, tolerance, 0.0], spoilage_rule, "risk probability",
+            )
+
         # Also push state into insurance sequence buffer for this truck
         ins_vec = [
             spoilage_risk,
@@ -201,6 +245,7 @@ class ColdChainLSTMEngine:
             "nearest_safe_market": None,
             "alert_message": alert_msg,
             "model_type": "PyTorch-SpoilageLSTM" if self.spoilage_loaded else "Kinetic-Fallback",
+            "explanation": spoilage_explanation,
         }
 
     def predict_insurance(
@@ -262,6 +307,40 @@ class ColdChainLSTMEngine:
             risk_score = round(float(np.clip(15.0 + thermal_penalty + door_penalty + incident_penalty - safety_credits, 5.0, 95.0)), 1)
             multiplier = 0.90 if risk_score <= 25.0 else (1.0 if risk_score <= 55.0 else 1.25)
 
+        if self.insurance_loaded:
+            insurance_explanation = self.explainability.explain_sequence(
+                "insurance", self.insurance_risk_output, seq_tensor.numpy(),
+                np.asarray([[[0.08, 0.02, 0.0, 0.0, 0.0, 0.2, 0.2]] * SEQ_LEN], dtype=np.float32),
+                [
+                    "recent_spoilage_risk", "temperature_deviation_scaled", "door_open",
+                    "temperature_excursion", "incident_count_scaled", "trip_count_scaled",
+                    "months_in_service_scaled",
+                ],
+                risk_score, "PyTorch-InsuranceLSTM", "insurance_risk_score", "risk-score points",
+            )
+        else:
+            rule_features = np.asarray([
+                temp_excursion_count, avg_temp_deviation, door_open_incidents,
+                incident_count, trip_count, months_in_service,
+            ], dtype=np.float64)
+
+            def insurance_rule(features):
+                excursions, avg_deviation, doors, incidents, trips, months = features
+                return float(np.clip(
+                    15.0 + excursions * 9.5 + avg_deviation * 14.0 + doors * 5.0
+                    + incidents * 20.0 - min(25.0, (trips * 1.5) + (months * 1.2)),
+                    5.0, 95.0,
+                ))
+
+            insurance_explanation = self.explainability.explain_rule(
+                "Rule-Fallback", "insurance_risk_score", risk_score,
+                [
+                    "temperature_excursion_count", "average_temperature_deviation",
+                    "door_open_incidents", "incident_count", "trip_count", "months_in_service",
+                ],
+                rule_features, [0.0] * len(rule_features), insurance_rule, "risk-score points",
+            )
+
         factors: List[Dict[str, str]] = []
         if risk_score <= 28.0:
             discount_pct = round(max(4.0, min(22.0, (1.0 - multiplier) * 100.0 if multiplier < 1.0 else 8.0)), 1)
@@ -302,6 +381,7 @@ class ColdChainLSTMEngine:
             "recommendation": recommendation,
             "pricing_factors": factors,
             "model_type": "PyTorch-InsuranceLSTM" if self.insurance_loaded else "Rule-Fallback",
+            "explanation": insurance_explanation,
         }
 
 

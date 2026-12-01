@@ -6,12 +6,15 @@ import DashboardLayout from '@/components/layout/DashboardLayout';
 import { ErrorAlert } from '@/components/ui/shared';
 import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
+import RiskExplanationPanel, { RiskExplanation } from './RiskExplanationPanel';
 
 type Truck={id:string;plate_number:string};
 type Telemetry={timestamp:string;received_at?:string;source?:string;model_type?:string;shelf_life_model_type?:string;
   temperature:number;target_temp:number;humidity:number;door_open:boolean;spoilage_risk:number;
   shelf_life_remaining_hours:number;physics_remaining_hours?:number|null;equivalent_age_hours?:number|null;
-  ml_residual_hours?:number|null;quality_retention_pct?:number;data_gap?:boolean;alert_message?:string};
+  ml_residual_hours?:number|null;quality_retention_pct?:number;data_gap?:boolean;alert_message?:string;
+  spoilage_risk_level?:string;explanation?:RiskExplanation};
+type InsuranceResult={truckId?:string;risk_score:number;risk_tier:string;explanation?:RiskExplanation};
 type Assessment={severity:string;score:number|null;last_observed_at:string;model_version:string;factors:{code:string;points:number}[]};
 type Trip={id:string;plate_number:string;status:string;truck_id:string};
 type Rescue={severity:string;status:string;created_at:string;candidates:{id:string;warehouse_name:string;explanation?:string[]}[]};
@@ -33,6 +36,9 @@ export default function IntelligenceDashboard({role}:{role:'owner'|'admin'}) {
   const [telemetry,setTelemetry]=useState<Result<{telemetry:Telemetry|null}>|null>(null);
   const [maintenance,setMaintenance]=useState<Result<{assessments:Assessment[]}>|null>(null);
   const [rescue,setRescue]=useState<Result<Rescue[]>|null>(null);
+  const [insurance,setInsurance]=useState<InsuranceResult|null>(null);
+  const [insuranceError,setInsuranceError]=useState('');
+  const [insuranceLoading,setInsuranceLoading]=useState(false);
   const base='/'+role;
 
   useEffect(()=>{
@@ -45,7 +51,7 @@ export default function IntelligenceDashboard({role}:{role:'owner'|'admin'}) {
   },[allowed,user?.sub]);
 
   useEffect(()=>{
-    setTelemetry(null);setMaintenance(null);setRescue(null);
+    setTelemetry(null);setMaintenance(null);setRescue(null);setInsurance(null);setInsuranceError('');
     if(!allowed || !truck) return;
     const abort=new AbortController();
     const signal=abort.signal;
@@ -67,12 +73,22 @@ export default function IntelligenceDashboard({role}:{role:'owner'|'admin'}) {
   const reading=telemetry?.value?.telemetry;
   const assessment=maintenance?.value?.assessments[0];
   const event=rescue?.value?.[0];
+  async function explainInsurance() {
+    if (!truck) return;
+    setInsuranceLoading(true);setInsuranceError('');
+    try {
+      const result=await apiFetch<{insurance:InsuranceResult}>('/api/iot/insurance/'+truck+'/recalculate',{method:'POST'});
+      setInsurance({...result.insurance,truckId:truck});
+    } catch(error) {
+      setInsuranceError(error instanceof Error ? error.message : 'Insurance explanation unavailable');
+    } finally {setInsuranceLoading(false);}
+  }
   return <DashboardLayout title="Intelligence Explanations" roleLabel={role==='admin'?'Administrator':'Fleet Owner'} navItems={[
     {href:base,label:'Overview',icon:''},{href:base+'/trips',label:'Trips',icon:''},
   ]}>
     <div className="space-y-4">
       <section className="card space-y-2 text-sm">
-        <p>Inspect recorded inputs, engineering rules and model assumptions. The spoilage LSTM does not expose feature attribution or confidence intervals.</p>
+        <p>Review model inputs and feature contributions. Explanations describe model influence, not causation or confidence.</p>
         <label htmlFor="intelligence-truck" className="block">Truck</label>
         <select id="intelligence-truck" className="input-field" value={truck} onChange={event=>setTruck(event.target.value)}>
           <option value="">Select a truck</option>
@@ -86,6 +102,7 @@ export default function IntelligenceDashboard({role}:{role:'owner'|'admin'}) {
           {reading ? <>
             <p>{reading.model_type??'Model unavailable'} · reported source {reading.source??'unknown'} · observed {date(reading.timestamp)}</p>
             <p>{Date.now()-Date.parse(reading.timestamp)>120000 ? 'Stale observation' : 'Recent observation'} · Risk {Math.round(reading.spoilage_risk*100)}% · estimated shelf life {reading.shelf_life_remaining_hours} h</p>
+            <RiskExplanationPanel title="Spoilage risk" riskScore={reading.spoilage_risk*100} riskTier={reading.spoilage_risk_level} explanation={reading.explanation}/>
             <p>Physics baseline {reading.physics_remaining_hours ?? 'unavailable'} h · residual correction {reading.ml_residual_hours ?? 'not trained'} h · final {reading.shelf_life_remaining_hours} h · model {reading.shelf_life_model_type ?? 'unknown'}</p>
             <p className={reading.data_gap ? 'font-semibold text-amber-700' : 'text-slate-600'}>Data quality: {reading.data_gap ? 'gap, ordering issue, or missing shipment identity' : 'no detected interval gap'} · source {reading.source ?? 'unknown'}{reading.source === 'fallback' ? ' (simulated)' : ''}</p>
             <p>Air {reading.temperature} °C · setpoint {reading.target_temp} °C · humidity {reading.humidity}% · presented door state {reading.door_open?'open':'closed'}</p>
@@ -111,6 +128,17 @@ export default function IntelligenceDashboard({role}:{role:'owner'|'admin'}) {
           </> : <p>{rescue?.error || (rescue ? 'No recorded recommendation for an open trip.' : 'Loading rescue context…')}</p>}
         </section>
       </div>}
+      {truck && <section className="card space-y-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold">Insurance risk explanation</h2>
+          <button className="btn-primary text-xs" disabled={insuranceLoading || !truck} onClick={explainInsurance}>
+            {insuranceLoading?'Calculating…':'Recalculate and explain'}
+          </button>
+        </div>
+        <p className="text-slate-600">This runs the existing authorized insurance recalculation; it may update the saved premium.</p>
+        {insuranceError && <p className="text-rose-700">{insuranceError}</p>}
+        {insurance?.truckId===truck && <RiskExplanationPanel title="Insurance risk" riskScore={insurance.risk_score} riskTier={insurance.risk_tier} explanation={insurance.explanation}/>}
+      </section>}
       <section className="card grid gap-4 text-sm md:grid-cols-3">
         <div><h2 className="font-semibold"><Link className="underline" href={base+'/fleet-optimization'}>Fleet allocation</Link></h2><p>In each plan, expand the rankings for cost, distance, duration, shelf-life reserve and equipment deductions. Missing road estimates or unsuitable trucks remove pairings.</p></div>
         <div><h2 className="font-semibold"><Link className="underline" href={base+'/digital-twin'}>Digital Twin</Link></h2><p>What-if temperature and financial comparisons use operator-entered assumptions and a recent sensor seed. Model outputs are hypothetical and lack field calibration.</p></div>

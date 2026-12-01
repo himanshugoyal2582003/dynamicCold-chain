@@ -115,6 +115,7 @@ class ProcessedIoTTelemetry(BaseModel):
     ml_residual_hours: Optional[float] = None
     shelf_life_model_type: Optional[str] = None
     data_gap: bool = False
+    explanation: Optional[Dict] = None
     timestamp: str
 
 class InsurancePricingRequest(BaseModel):
@@ -140,5 +141,6 @@ class InsurancePricingResponse(BaseModel):
     recommendation: str
     pricing_factors: List[Dict[str, str]]
     model_type: Optional[str] = "PyTorch-InsuranceLSTM"
+    explanation: Optional[Dict] = None
 
 

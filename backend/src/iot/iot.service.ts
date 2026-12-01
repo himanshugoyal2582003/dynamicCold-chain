@@ -36,6 +36,7 @@ export interface EnrichedIoTTelemetry {
   ml_residual_hours?: number | null;
   shelf_life_model_type?: string | null;
   data_gap?: boolean;
+  explanation?: Record<string, unknown> | null;
   route_recommendation: string;
   reroute_suggested: boolean;
   nearest_safe_market?: string | null;
