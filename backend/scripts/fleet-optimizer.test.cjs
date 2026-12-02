@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { optimize, greedy } = require('../dist/fleet-optimization/optimizer');
+const { optimize, greedy, routeScoreWeights, scoreRouteCandidates } = require('../dist/fleet-optimization/optimizer');
 const { planInput, profileInput, shipmentInput } = require('../dist/fleet-optimization/fleet-input');
 
 const input = (ids) => ids.map((id,i) => ({ id, priority:['critical','high','standard'][i%3], deadline:'2030-01-01T00:00:00Z' }));
@@ -19,6 +19,23 @@ test('maximizes cardinality before urgency and optimizes critical, then high, th
   const actual=optimize(shipments,['X','Y'],choices);
   assert.deepEqual(actual,[choices[1],choices[2]]);
   assert.deepEqual(optimize(shipments,['X','Y'],[]),[]);
+});
+
+test('route score exposes configurable normalized transport, shelf-life, health and priority tradeoffs', () => {
+  const candidates=[
+    {cost:100,durationSeconds:600,reserveConsumed:0.2,healthScore:100,priority:'standard'},
+    {cost:200,durationSeconds:600,reserveConsumed:0.8,healthScore:50,priority:'critical'},
+  ];
+  const transportOnly={transportation:1,duration:0,shelfLife:0,refrigeration:0,priority:0};
+  const reserveOnly={transportation:0,duration:0,shelfLife:1,refrigeration:0,priority:0};
+  const healthOnly={transportation:0,duration:0,shelfLife:0,refrigeration:1,priority:0};
+  assert.ok(scoreRouteCandidates(candidates,transportOnly)[0].score < scoreRouteCandidates(candidates,transportOnly)[1].score);
+  assert.ok(scoreRouteCandidates(candidates,reserveOnly)[0].score < scoreRouteCandidates(candidates,reserveOnly)[1].score);
+  assert.ok(scoreRouteCandidates(candidates,healthOnly)[0].score < scoreRouteCandidates(candidates,healthOnly)[1].score);
+  const priorityScores=scoreRouteCandidates(candidates,{transportation:0,duration:0,shelfLife:0,refrigeration:0,priority:1});
+  assert.ok(priorityScores[0].score < priorityScores[1].score);
+  assert.ok(scoreRouteCandidates(candidates).every(result=>result.score>=0 && result.score<=10000));
+  assert.equal(Object.values(routeScoreWeights()).reduce((sum,value)=>sum+value,0),1);
 });
 
 test('matches brute force on 160 seeded sparse and dense assignment graphs', () => {

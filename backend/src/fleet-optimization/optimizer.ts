@@ -12,6 +12,88 @@ export interface Choice {
   score: number;
 }
 
+export interface RouteScoreInput {
+  cost: number;
+  durationSeconds: number;
+  reserveConsumed: number;
+  healthScore: number;
+  priority: Priority;
+}
+
+export interface RouteScore {
+  score: number;
+  components: { cost: number; duration: number; reserve: number; health: number; priority: number };
+}
+
+export interface RouteScoreWeights {
+  transportation: number;
+  duration: number;
+  shelfLife: number;
+  refrigeration: number;
+  priority: number;
+}
+
+const DEFAULT_ROUTE_WEIGHTS: RouteScoreWeights = {
+  transportation: 0.35,
+  duration: 0.2,
+  shelfLife: 0.25,
+  refrigeration: 0.15,
+  priority: 0.05,
+};
+
+const priorityFactor: Record<Priority, number> = { critical: 1.5, high: 1.2, standard: 1 };
+
+function configuredWeight(name: string, fallback: number): number {
+  const configured = Number(process.env[`FLEET_ROUTE_WEIGHT_${name}`]);
+  return Number.isFinite(configured) && configured >= 0 ? configured : fallback;
+}
+
+export function routeScoreWeights(): RouteScoreWeights {
+  const weights = {
+    transportation: configuredWeight('TRANSPORTATION', DEFAULT_ROUTE_WEIGHTS.transportation),
+    duration: configuredWeight('DURATION', DEFAULT_ROUTE_WEIGHTS.duration),
+    shelfLife: configuredWeight('SHELF_LIFE', DEFAULT_ROUTE_WEIGHTS.shelfLife),
+    refrigeration: configuredWeight('REFRIGERATION', DEFAULT_ROUTE_WEIGHTS.refrigeration),
+    priority: configuredWeight('PRIORITY', DEFAULT_ROUTE_WEIGHTS.priority),
+  };
+  const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
+  if (total <= 0) return DEFAULT_ROUTE_WEIGHTS;
+  return {
+    transportation: weights.transportation / total,
+    duration: weights.duration / total,
+    shelfLife: weights.shelfLife / total,
+    refrigeration: weights.refrigeration / total,
+    priority: weights.priority / total,
+  };
+}
+
+/** Scores feasible truck/shipment pairs on normalized, unitless components. */
+export function scoreRouteCandidates<T extends RouteScoreInput>(candidates: T[], weights = routeScoreWeights()): RouteScore[] {
+  const maxima = {
+    cost: Math.max(1, ...candidates.map(item => item.cost)),
+    duration: Math.max(1, ...candidates.map(item => item.durationSeconds)),
+  };
+  return candidates.map(item => {
+    const raw = {
+      cost: item.cost / maxima.cost,
+      duration: item.durationSeconds / maxima.duration,
+      reserve: Math.max(0, Math.min(1, item.reserveConsumed)),
+      health: 1 - Math.max(0, Math.min(100, item.healthScore)) / 100,
+      priority: (priorityFactor[item.priority] - 1) / 0.5,
+    };
+    const score = Math.min(10_000, Math.round(10_000 * (
+      weights.transportation * raw.cost + weights.duration * raw.duration +
+      weights.shelfLife * raw.reserve * priorityFactor[item.priority] +
+      weights.refrigeration * raw.health + weights.priority * raw.priority
+    )));
+    return { score, components: {
+      cost: Math.round(10_000 * raw.cost), duration: Math.round(10_000 * raw.duration),
+      reserve: Math.round(10_000 * raw.reserve * priorityFactor[item.priority]),
+      health: Math.round(10_000 * raw.health), priority: Math.round(10_000 * raw.priority),
+    } };
+  });
+}
+
 const urgency: Record<Priority, number> = { critical: 0, high: 1, standard: 2 };
 const MAX_SCORE = 10_000;
 

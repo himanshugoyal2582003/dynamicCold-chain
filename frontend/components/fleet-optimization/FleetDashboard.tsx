@@ -23,6 +23,11 @@ type Choice = {
   shipmentId: string; truckId: string; distanceKm: number; deadheadKm: number; durationSeconds: number;
   deliveryAt: string; cost: number; reserveMinutes: number; reserveConsumed: number; healthScore: number;
   score: number; token?: string | null; components: Record<string, number>;
+  objectiveComponents?: Record<string, number>;
+  remainingShelfLifeAtArrivalHours?: number; spoilageRisk?: number | null; expectedFoodLossCost?: number | null;
+  latenessHours?: number; etaSource?: string; riskStatus?: string; reasons?: string[];
+  costBreakdown?: { transportationCost: number; expectedFoodLossCost: number | null; latenessPenalty: number;
+    operationalRiskPenalty: number; normalizedObjective: number; units: string };
 };
 type Summary = {
   assigned: number; distanceKm: number; durationMinutes: number; cost: number; score: number;
@@ -30,6 +35,8 @@ type Summary = {
 };
 type Plan = {
   synthetic: boolean; currency: string; quoteExpiresAt: string; optimized: Summary; baseline: Summary;
+  recommendationMetadata?: { objective: string; weights: Record<string, number>; etaSource: string; riskStatus: string;
+    riskWarning: string; routeAlternatives: string };
   rankings: { shipmentId: string; options: Choice[]; unassigned: boolean; reasons: string[] }[];
 };
 
@@ -147,6 +154,11 @@ function AllocationResults({ plan, resources, busy, approve }: {
     <section className="card space-y-3">
       <h2 className="text-lg font-semibold">Recommendations</h2>
       {!plan.synthetic && <p className="text-sm text-slate-600">Approval quotes expire at {date(plan.quoteExpiresAt)}. Estimates assume immediate dispatch.</p>}
+      {plan.recommendationMetadata && <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+        <p>{plan.recommendationMetadata.riskWarning}</p>
+        <p className="mt-1">ETA source: {plan.recommendationMetadata.etaSource}. {plan.recommendationMetadata.routeAlternatives}</p>
+        <p className="mt-1">Objective weights (normalized): {Object.entries(plan.recommendationMetadata.weights).map(([key,value])=>`${key} ${format(value)}`).join(' · ')}</p>
+      </div>}
       {plan.rankings.map(ranking=>{
         const recommendation = plan.optimized.choices.find(item=>item.shipmentId===ranking.shipmentId);
         const first = ranking.options[0];
@@ -154,14 +166,18 @@ function AllocationResults({ plan, resources, busy, approve }: {
           <h3 className="font-semibold">{shipmentName(ranking.shipmentId)}</h3>
           {recommendation ? <>
             <p className="text-sm"><strong>{truckName(recommendation.truckId)}</strong> · ETA {date(recommendation.deliveryAt)} · {format(recommendation.durationSeconds/60)} min · {format(recommendation.distanceKm)} km · {money(recommendation.cost)}</p>
-            <p className="text-sm">Shelf-life reserve {format(recommendation.reserveMinutes)} min ({format(recommendation.reserveConsumed*100)}% used) · equipment health {recommendation.healthScore}/100</p>
+            <p className="text-sm">Nominal shelf-life reserve at arrival: {format(recommendation.remainingShelfLifeAtArrivalHours ?? recommendation.reserveMinutes/60)} h · equipment health {recommendation.healthScore}/100 · deadline status: feasible</p>
+            <p className="text-sm">Spoilage risk: unavailable · Expected food-loss cost: unavailable · Lateness penalty: none (late routes are excluded)</p>
+            {recommendation.costBreakdown && <p className="text-sm">Transport: {money(recommendation.costBreakdown.transportationCost)} · Operational risk: {recommendation.costBreakdown.operationalRiskPenalty} normalized points · Objective: {recommendation.costBreakdown.normalizedObjective} normalized points</p>}
+            {recommendation.reasons && <ul className="list-disc pl-5 text-sm">{recommendation.reasons.map(reason=><li key={reason}>{reason}</li>)}</ul>}
             {first?.truckId !== recommendation.truckId && <p className="text-sm text-slate-600">The fleet-wide solution assigned a different truck than the lowest individual pair score.</p>}
             {recommendation.token && <button type="button" className="btn-primary" disabled={busy} onClick={()=>{setReview(recommendation);setChecked(false);}}>Review assignment</button>}
           </> : <p className="text-sm font-semibold text-red-800">{ranking.options.length ? 'Unassigned after competing for the same eligible trucks.' : 'Infeasible in this plan.'}</p>}
           <details className="text-sm"><summary className="cursor-pointer font-semibold">Truck ranking and exclusions</summary>
             <ol className="mt-2 list-decimal space-y-1 pl-5">{ranking.options.map(option=><li key={option.truckId}>
               {truckName(option.truckId)} · score {option.score} · {money(option.cost)} · {format(option.deadheadKm)} km to pickup · {format(option.reserveMinutes)} min reserve · health {option.healthScore}/100
-              <span className="block text-slate-600">{Object.entries(option.components).map(([key,value])=>`${key} ${value}`).join(' · ')}</span>
+              <span className="block text-slate-600">Legacy breakdown: {Object.entries(option.components).map(([key,value])=>`${key} ${value}`).join(' · ')}</span>
+              {option.objectiveComponents && <span className="block text-slate-600">Normalized objective components: {Object.entries(option.objectiveComponents).map(([key,value])=>`${key} ${value}`).join(' · ')}</span>}
             </li>)}</ol>
             {ranking.reasons.length > 0 && <ul className="mt-2 list-disc pl-5">{ranking.reasons.map(reason=><li key={reason}>{reason}</li>)}</ul>}
           </details>

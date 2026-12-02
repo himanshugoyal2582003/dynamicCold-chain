@@ -7,7 +7,7 @@ import { NeonService } from '../neon/neon.service';
 import { Coordinates, RoutingService } from '../rescue/routing.service';
 import { TripsService } from '../trips/trips.service';
 import { planInput, profileInput, shipmentInput } from './fleet-input';
-import { Choice, Demand, greedy, optimize } from './optimizer';
+import { Choice, Demand, greedy, optimize, routeScoreWeights, scoreRouteCandidates } from './optimizer';
 
 type Actor = { sub: string; role: string } | undefined;
 type Shipment = Demand & {
@@ -33,6 +33,22 @@ export interface Quote extends Choice {
   reserveConsumed: number;
   healthScore: number;
   components: { cost: number; distance: number; duration: number; reserve: number; health: number };
+  objectiveComponents: { cost: number; duration: number; reserve: number; health: number; priority: number };
+  remainingShelfLifeAtArrivalHours: number;
+  spoilageRisk: null;
+  expectedFoodLossCost: null;
+  latenessHours: number;
+  etaSource: 'road_routing_estimate';
+  riskStatus: 'unavailable';
+  reasons: string[];
+  costBreakdown: {
+    transportationCost: number;
+    expectedFoodLossCost: null;
+    latenessPenalty: number;
+    operationalRiskPenalty: number;
+    normalizedObjective: number;
+    units: 'normalized_objective_points';
+  };
 }
 type Route = { distanceKm: number; durationSeconds: number };
 type Claims = {
@@ -255,18 +271,45 @@ export class FleetService {
           cost:round(distanceKm * truck.costPerKm!), reserveMinutes:round((available-durationSeconds*1000)/60_000),
           reserveConsumed:durationSeconds*1000/available, healthScore:truck.healthScore!,
           components:{cost:0,distance:0,duration:0,reserve:0,health:0},
+          objectiveComponents:{cost:0,duration:0,reserve:0,health:0,priority:0},
+          remainingShelfLifeAtArrivalHours:round((new Date(shipment.shelfLifeUntil).getTime()-eta)/3_600_000),
+          spoilageRisk:null,expectedFoodLossCost:null,latenessHours:0,etaSource:'road_routing_estimate' as const,
+          riskStatus:'unavailable' as const,reasons:[],
+          costBreakdown:{transportationCost:round(distanceKm * truck.costPerKm!),expectedFoodLossCost:null,
+            latenessPenalty:0,operationalRiskPenalty:0,normalizedObjective:0,units:'normalized_objective_points' as const},
         }];
       });
+      const scoreWeights = routeScoreWeights();
       const maxima = { cost:Math.max(1,...quotes.map(item=>item.cost)), distance:Math.max(1,...quotes.map(item=>item.distanceKm)),
         duration:Math.max(1,...quotes.map(item=>item.durationSeconds)) };
-      for (const quote of quotes) {
+      const scored = scoreRouteCandidates(quotes.map(quote=>({ ...quote,
+        priority:shipments.find(shipment=>shipment.id===quote.shipmentId)!.priority,
+      })),scoreWeights);
+      quotes.forEach((quote,index)=>{
+        const result = scored[index];
+        quote.objectiveComponents = result.components;
+        // Keep the pre-existing component contract for clients that still render it.
         quote.components = {
-          cost: Math.round(3500 * quote.cost/maxima.cost), distance: Math.round(1000 * quote.distanceKm/maxima.distance),
-          duration: Math.round(2000 * quote.durationSeconds/maxima.duration), reserve: Math.round(2000 * quote.reserveConsumed),
-          health: Math.round(1500 * (1-quote.healthScore/100)),
+          cost:Math.round(3500*quote.cost/maxima.cost),
+          distance:Math.round(1000*quote.distanceKm/maxima.distance),
+          duration:Math.round(2000*quote.durationSeconds/maxima.duration),
+          reserve:Math.round(2000*quote.reserveConsumed),
+          health:Math.round(1500*(1-quote.healthScore/100)),
         };
-        quote.score = Object.values(quote.components).reduce((sum,value)=>sum+value,0);
-      }
+        quote.score = result.score;
+        quote.costBreakdown = { ...quote.costBreakdown, normalizedObjective:result.score,
+          operationalRiskPenalty:Math.round((result.components.reserve*scoreWeights.shelfLife+
+            result.components.health*scoreWeights.refrigeration)/100),
+        };
+        const shipment = shipments.find(item=>item.id===quote.shipmentId)!;
+        quote.reasons = [
+          'Road-routing duration and transportation rate are included in the normalized assignment objective',
+          `Nominal shelf-life reserve at arrival: ${quote.remainingShelfLifeAtArrivalHours} hours`,
+          `Scored equipment health: ${quote.healthScore}/100`,
+          shipment.priority === 'standard' ? 'Standard priority' : `${shipment.priority} priority increases reserve sensitivity`,
+          'Spoilage probability and expected monetary food loss are unavailable for this planning snapshot',
+        ];
+      });
       const optimum = optimize(shipments,trucks.map(truck=>truck.id),quotes);
       const baseline = greedy(shipments,quotes);
       const summarize = (choices: Quote[]) => ({
@@ -282,6 +325,14 @@ export class FleetService {
       const key = !synthetic && optimum.length ? this.quoteKey() : null;
       return {
         synthetic,currency:input.currency,computedAt:new Date(now).toISOString(),quoteExpiresAt:new Date(now+60_000).toISOString(),
+        recommendationMetadata:{
+          objective:'normalized_multi_criteria_assignment',
+          weights:scoreWeights,
+          etaSource:'OSRM road-routing estimate; live traffic is not available from the configured provider',
+          riskStatus:'unavailable',
+          riskWarning:'No shipment-specific spoilage prediction or validated monetary loss probability is available; nominal shelf-life reserve and maintenance health are used as operational proxies.',
+          routeAlternatives:'Truck/shipment assignments are compared. The road provider currently requests a single path per origin-destination leg.',
+        },
         optimized:{...summarize(optimum), choices:optimum.map(quote=>{
           const truck = trucks.find(item=>item.id===quote.truckId)!;
           const token = key ? sign({ role:user.role,owner:ownerId,shipment:quote.shipmentId,truck:quote.truckId,
