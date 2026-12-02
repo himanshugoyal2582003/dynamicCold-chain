@@ -53,36 +53,22 @@ export class IntegrationsController {
   @Post('gemini/copilot')
   async copilot(@Req() req: Request, @Body() body: { question?: string; truckId?: string }) {
     if (!req.user) throw new UnauthorizedException('Authentication required.');
-    const question = body?.question?.trim();
-    if (!question) throw new BadRequestException('question is required.');
-
-    const sql = this.neonService.getSql();
-    let trucks: any[] = [];
-    if (sql) {
-      if (body.truckId) {
-        const hasAccess = await this.iotService.verifyTruckAccess(req.user, body.truckId);
-        if (!hasAccess) throw new ForbiddenException('Access denied to this truck.');
-        trucks = await sql`SELECT id, plate_number, type, status, target_temp_c, current_insurance_price, insurance_risk_score, insurance_status FROM trucks WHERE id = ${body.truckId}::uuid LIMIT 1`;
-      } else if (req.user.role === 'admin') {
-        trucks = await sql`SELECT id, plate_number, type, status, target_temp_c, current_insurance_price, insurance_risk_score, insurance_status FROM trucks WHERE active = true LIMIT 15`;
-      } else if (req.user.role === 'owner') {
-        trucks = await sql`SELECT id, plate_number, type, status, target_temp_c, current_insurance_price, insurance_risk_score, insurance_status FROM trucks WHERE owner_id = ${req.user.sub}::uuid AND active = true LIMIT 15`;
-      } else if (req.user.truckId) {
-        trucks = await sql`SELECT id, plate_number, type, status, target_temp_c, current_insurance_price, insurance_risk_score, insurance_status FROM trucks WHERE id = ${req.user.truckId}::uuid LIMIT 1`;
-      }
+    if (!['owner', 'admin'].includes(req.user.role)) throw new ForbiddenException('Only fleet owners and administrators can use the operations copilot.');
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['question', 'truckId'].includes(key))) {
+      throw new BadRequestException('Only question and optional truckId are accepted.');
     }
-
-    const liveTelemetry = trucks.map((t) => ({
-      plate_number: t.plate_number,
-      telemetry: this.iotService.getTelemetryForTruck(t.id),
-    }));
-
-    const answer = await this.geminiService.askCopilot(question, {
-      role: req.user.role,
-      trucks,
-      liveTelemetry,
-    });
-    return { success: true, answer };
+    const question = typeof body.question === 'string' ? body.question.trim() : '';
+    if (!question || question.length > 2000) throw new BadRequestException('question must contain 1 to 2000 characters.');
+    if (body.truckId) {
+      if (typeof body.truckId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.truckId)) {
+        throw new BadRequestException('truckId must be a valid identifier.');
+      }
+      const hasAccess = await this.iotService.verifyTruckAccess(req.user, body.truckId);
+      if (!hasAccess) throw new ForbiddenException('Access denied to this truck.');
+    }
+    const scopedQuestion = body.truckId ? `${question}\nRequested truck focus: ${body.truckId}` : question;
+    const result = await this.geminiService.askCopilot(scopedQuestion, { sub: req.user.sub, role: req.user.role });
+    return { success: true, ...result };
   }
 
   @Post('gemini/summary/:truckId')

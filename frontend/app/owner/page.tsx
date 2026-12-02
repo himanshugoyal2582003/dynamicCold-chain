@@ -295,7 +295,12 @@ export default function OwnerDashboard() {
         method: 'POST',
         body: JSON.stringify({ question: copilotQuestion.trim() }),
       });
-      setCopilotAnswer(res?.answer || 'No response.');
+      const evidence = Array.isArray(res?.evidence) ? res.evidence.slice(0, 6).map((item: any) => {
+        const tool = String(item?.tool || 'operations tool').replaceAll('_', ' ');
+        const result = JSON.stringify(item?.result ?? {});
+        return `- ${tool}: ${result.length > 1400 ? `${result.slice(0, 1400)}… (display truncated)` : result}`;
+      }) : [];
+      setCopilotAnswer(`${res?.answer || 'No response.'}${evidence.length ? `\n\nData used:\n${evidence.join('\n')}` : ''}`);
     } catch (err: any) {
       setError(err?.message || 'Gemini AI Copilot request failed.');
     } finally {
@@ -553,7 +558,7 @@ export default function OwnerDashboard() {
                     onChange={(e) => setCopilotQuestion(e.target.value)}
                   />
                   <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
-                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                    {copilotLoading ? 'Checking operations…' : 'Ask AI'}
                   </button>
                 </form>
                 {copilotAnswer && (
@@ -786,7 +791,7 @@ export default function OwnerDashboard() {
                     onChange={(e) => setCopilotQuestion(e.target.value)}
                   />
                   <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
-                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                    {copilotLoading ? 'Checking operations…' : 'Ask AI'}
                   </button>
                 </form>
                 {copilotAnswer && (
@@ -907,7 +912,7 @@ export default function OwnerDashboard() {
                     onChange={(e) => setCopilotQuestion(e.target.value)}
                   />
                   <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
-                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                    {copilotLoading ? 'Checking operations…' : 'Ask AI'}
                   </button>
                 </form>
                 {copilotAnswer && (
@@ -1181,7 +1186,7 @@ export default function OwnerDashboard() {
                     onChange={(e) => setCopilotQuestion(e.target.value)}
                   />
                   <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
-                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                    {copilotLoading ? 'Checking operations…' : 'Ask AI'}
                   </button>
                 </form>
                 {copilotAnswer && (
@@ -1302,7 +1307,7 @@ export default function OwnerDashboard() {
                     onChange={(e) => setCopilotQuestion(e.target.value)}
                   />
                   <button type="submit" disabled={copilotLoading || !copilotQuestion.trim()} className="btn-primary text-xs whitespace-nowrap">
-                    {copilotLoading ? 'Thinking…' : 'Ask AI'}
+                    {copilotLoading ? 'Checking operations…' : 'Ask AI'}
                   </button>
                 </form>
                 {copilotAnswer && (

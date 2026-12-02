@@ -20,6 +20,7 @@
     "test:fleet": "npm run build && node --test scripts/fleet-optimizer.test.cjs scripts/fleet-integration.test.cjs",
     "evaluate:fleet": "node scripts/evaluate-fleet.cjs",
     "test:advisory": "npm run build && node --test scripts/telemetry-delivery.test.cjs scripts/insurance-signals.test.cjs",
+    "test:copilot": "npm run build && node --test scripts/copilot-tools.test.cjs",
     "evaluate:insurance-signals": "node scripts/evaluate-insurance-signals.cjs",
     "db:init": "ts-node src/db/db-init.ts",
     "db:migrate": "ts-node src/db/migrate.ts",
