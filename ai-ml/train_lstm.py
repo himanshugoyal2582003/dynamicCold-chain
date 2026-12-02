@@ -6,6 +6,11 @@ Synthetic Cold-Chain Dataset Generator & Dual PyTorch LSTM Trainer
 """
 
 import os
+import argparse
+import json
+import hashlib
+import subprocess
+from datetime import datetime, timezone
 import math
 import random
 import numpy as np
@@ -14,7 +19,8 @@ import torch
 import torch.nn as nn
 from torch.utils.data import TensorDataset, DataLoader
 
-from simulator import PRODUCT_PROFILES
+from simulator import PRODUCT_PROFILES, resolve_product_profile
+from dataset_pipeline import load_csv, split_by_group_time, build_sequences
 
 SEED = 42
 random.seed(SEED)
@@ -284,18 +290,60 @@ def train_model(model: nn.Module, X: np.ndarray, y: np.ndarray, epochs: int = 25
 
 
 if __name__ == "__main__":
-    print("Generating synthetic cold-chain sensor dataset...")
-    X_sp, y_sp = generate_spoilage_dataset(2400)
-    spoilage_model = SpoilageLSTM()
-    sp_loss = train_model(spoilage_model, X_sp, y_sp, epochs=25)
-    sp_path = os.path.join(ARTIFACTS_DIR, "spoilage_lstm.pt")
-    torch.save(spoilage_model.state_dict(), sp_path)
-    print(f"Saved SpoilageLSTM -> {sp_path} (final MSE loss: {sp_loss:.5f})")
-
-    print("Generating synthetic insurance underwriting dataset...")
-    X_ins, y_ins = generate_insurance_dataset(2000)
-    insurance_model = InsuranceLSTM()
-    ins_loss = train_model(insurance_model, X_ins, y_ins, epochs=25)
-    ins_path = os.path.join(ARTIFACTS_DIR, "insurance_lstm.pt")
-    torch.save(insurance_model.state_dict(), ins_path)
-    print(f"Saved InsuranceLSTM -> {ins_path} (final MSE loss: {ins_loss:.5f})")
+    parser = argparse.ArgumentParser(description="Train a candidate SpoilageLSTM without overwriting the deployed artifact.")
+    parser.add_argument("--dataset", help="Canonical CSV with explicitly validated shipment labels")
+    parser.add_argument("--output", default=os.path.join(ARTIFACTS_DIR, "spoilage_lstm_candidate.pt"))
+    parser.add_argument("--epochs", type=int, default=25)
+    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--synthetic-demo", action="store_true", help="Train a clearly marked demo candidate; never for validation/deployment")
+    args = parser.parse_args()
+    if args.output == os.path.join(ARTIFACTS_DIR, "spoilage_lstm.pt"):
+        parser.error("Refusing to overwrite the inference champion; choose a candidate artifact path")
+    random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed)
+    if args.synthetic_demo:
+        X, y = generate_spoilage_dataset(2400)
+        model = SpoilageLSTM()
+        loss = train_model(model, X, y, epochs=args.epochs)
+        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+        torch.save(model.state_dict(), args.output)
+        metadata = {"dataset_type": "simulated_demo", "training_eligible_for_production": False,
+            "record_count": len(X), "seed": args.seed, "epochs": args.epochs,
+            "training_mse": loss, "feature_schema_version": "legacy-lstm-v1",
+            "created_at": datetime.now(timezone.utc).isoformat()}
+    elif args.dataset:
+        prepared = load_csv(args.dataset)
+        split_group = "batch_id" if prepared.records.batch_id.notna().all() else "shipment_id"
+        splits = split_by_group_time(prepared.records, group_column=split_group)
+        arrays = {name: build_sequences(part, window=SEQ_LEN, require_labels=True) for name, part in splits.items()}
+        X_train, y_train, meta_train = arrays["train"]
+        X_val, y_val, meta_val = arrays["validation"]
+        X_test, y_test, meta_test = arrays["test"]
+        if min(len(X_train), len(X_val), len(X_test)) < 1:
+            raise ValueError("Each chronological split needs at least one complete, validated labeled sequence")
+        model = SpoilageLSTM()
+        loss = train_model(model, X_train, y_train, epochs=args.epochs)
+        model.eval()
+        with torch.no_grad():
+            prediction = model(torch.from_numpy(X_test)).numpy()
+        metrics = {"test_samples": int(len(y_test)),
+            "risk_mae": float(np.mean(np.abs(prediction[:, 0] - y_test[:, 0]))),
+            "remaining_shelf_life_ratio_mae": float(np.mean(np.abs(prediction[:, 1] - y_test[:, 1]))),
+            "remaining_shelf_life_hours_mae": float(np.mean([
+                abs(float(prediction[i, 1] - y_test[i, 1])) * float(resolve_product_profile(str(row.product_type))["baseline_shelf_life_hours"])
+                for i, row in meta_test.reset_index(drop=True).iterrows()
+            ]))}
+        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+        torch.save(model.state_dict(), args.output)
+        metadata = {"dataset_type": "validated_labeled_dataset", "training_eligible_for_production": True,
+            "dataset_fingerprint": prepared.fingerprint, "dataset_quality_report": prepared.quality_report,
+            "record_count": len(prepared.records), "source_composition": prepared.quality_report["by_source"],
+            "label_generation_version": "canonical-v1", "feature_schema_version": "legacy-lstm-v1",
+            "split_strategy": f"chronological {split_group} groups 70/15/15", "split_group": split_group,
+            "group_counts": {k: int(v[split_group].nunique()) for k,v in splits.items()},
+            "sequence_counts": {k: len(v[0]) for k,v in arrays.items()}, "seed": args.seed, "epochs": args.epochs,
+            "training_mse": loss, "evaluation": metrics, "created_at": datetime.now(timezone.utc).isoformat()}
+    else:
+        parser.error("Provide --dataset with validated labels, or explicitly request --synthetic-demo. No implicit synthetic training is performed.")
+    with open(args.output + ".metadata.json", "w", encoding="utf-8") as stream:
+        json.dump(metadata, stream, indent=2, default=str)
+    print(json.dumps({"artifact": args.output, "metadata": args.output + ".metadata.json", **metadata}, indent=2, default=str))
