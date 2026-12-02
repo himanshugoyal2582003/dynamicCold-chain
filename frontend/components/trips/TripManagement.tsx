@@ -6,12 +6,14 @@ import { io } from 'socket.io-client';
 import { apiFetch, useAuth } from '@/lib/auth';
 import DashboardLayout from '@/components/layout/DashboardLayout';
 import RescuePanel from './RescuePanel';
+import dynamic from 'next/dynamic';
 import { EmptyState, ErrorAlert, Modal, Spinner, StatusBadge, SuccessAlert, formatDateTime } from '@/components/ui/shared';
 
 type Role = 'admin' | 'owner';
 const STATUSES = ['ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'];
 const CARGO_TYPES = ['Dairy', 'Vaccines', 'Frozen Seafood', 'Fresh Produce', 'Pharmaceuticals', 'Other'];
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+const WarehouseMapPicker = dynamic(() => import('./WarehouseMapPicker'), { ssr: false });
 
 const adminNav = [
   { href: '/admin', label: 'Overview' },
@@ -34,6 +36,13 @@ export default function TripManagement({ role }: { role: Role }) {
   const [trips, setTrips] = useState<any[]>([]);
   const [trucks, setTrucks] = useState<any[]>([]);
   const [drivers, setDrivers] = useState<any[]>([]);
+  const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [warehousesLoading, setWarehousesLoading] = useState(false);
+  const [warehouseError, setWarehouseError] = useState('');
+  const [warehouseMapTarget, setWarehouseMapTarget] = useState<'origin' | 'destination' | null>(null);
+  const [originSearch, setOriginSearch] = useState('');
+  const [destinationSearch, setDestinationSearch] = useState('');
+  const [routePreview, setRoutePreview] = useState<any>(null);
   const [owners, setOwners] = useState<any[]>([]);
   const [fetching, setFetching] = useState(true);
   const [error, setError] = useState('');
@@ -42,7 +51,7 @@ export default function TripManagement({ role }: { role: Role }) {
   const [selectedTrip, setSelectedTrip] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
-  const [form, setForm] = useState({ truck_id: '', user_id: '', origin: '', destination: '', cargo_type: '', notes: '' });
+  const [form, setForm] = useState({ truck_id: '', user_id: '', origin: '', destination: '', origin_warehouse_id: '', destination_warehouse_id: '', cargo_type: '', notes: '' });
   const [otherCargo, setOtherCargo] = useState('');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -90,6 +99,13 @@ export default function TripManagement({ role }: { role: Role }) {
   const selectedTruck = trucks.find((truck) => truck.id === form.truck_id) || null;
   const eligibleDrivers = drivers.filter((driver) => driver.truck_id === form.truck_id && driver.eligible);
   const selectedDriver = eligibleDrivers.find((driver) => driver.id === form.user_id) || null;
+  const selectedOrigin = warehouses.find((warehouse) => warehouse.sourceKey === form.origin_warehouse_id) || null;
+  const selectedDestination = warehouses.find((warehouse) => warehouse.sourceKey === form.destination_warehouse_id) || null;
+  const matchingWarehouses = (search: string) => {
+    const needle = search.trim().toLowerCase();
+    if (!needle) return warehouses;
+    return warehouses.filter((w) => [w.name, w.sourceKey, w.state, w.district].some((v) => String(v || '').toLowerCase().includes(needle)));
+  };
   const stats = useMemo(() => ({
     total: trips.length,
     assigned: trips.filter((trip) => trip.status === 'ASSIGNED').length,
@@ -108,15 +124,48 @@ export default function TripManagement({ role }: { role: Role }) {
   });
 
   function openAssign() {
-    setForm({ truck_id: '', user_id: '', origin: '', destination: '', cargo_type: '', notes: '' });
+    setForm({ truck_id: '', user_id: '', origin: '', destination: '', origin_warehouse_id: '', destination_warehouse_id: '', cargo_type: '', notes: '' });
     setOtherCargo('');
     setFormError('');
     setShowAssign(true);
+    void loadWarehouses();
   }
+
+  async function loadWarehouses() {
+    setWarehousesLoading(true); setWarehouseError('');
+    try {
+      const result = await apiFetch('/api/trips/warehouses');
+      if (!Array.isArray(result?.warehouses)) throw new Error('Warehouse service returned an invalid response.');
+      setWarehouses(result.warehouses);
+    } catch (e: any) { setWarehouseError(e?.message || 'Could not load warehouse dataset.'); }
+    finally { setWarehousesLoading(false); }
+  }
+
+  const selectWarehouse = useCallback((field: 'origin' | 'destination', warehouse: any) => {
+    setForm((old) => ({ ...old, [`${field}_warehouse_id`]: warehouse.sourceKey,
+      [field]: `${warehouse.name}, ${warehouse.district}, ${warehouse.state}` }));
+    if (field === 'origin') setOriginSearch(''); else setDestinationSearch('');
+  }, []);
+  const handleMapSelect = useCallback((warehouse: any) => {
+    if (warehouseMapTarget) selectWarehouse(warehouseMapTarget, warehouse);
+  }, [selectWarehouse, warehouseMapTarget]);
+
+  useEffect(() => {
+    if (!selectedOrigin || !selectedDestination || selectedOrigin.sourceKey === selectedDestination.sourceKey) {
+      setRoutePreview(null); return;
+    }
+    const controller = new AbortController();
+    apiFetch('/api/trips/warehouse-route-preview', { method: 'POST', signal: controller.signal,
+      body: JSON.stringify({ origin_warehouse_id: selectedOrigin.sourceKey, destination_warehouse_id: selectedDestination.sourceKey }) })
+      .then(setRoutePreview).catch(() => setRoutePreview({ status: 'unavailable', reason: 'Road route preview unavailable.' }));
+    return () => controller.abort();
+  }, [selectedOrigin, selectedDestination]);
 
   async function submitTrip(event: FormEvent) {
     event.preventDefault();
-    if (!selectedTruck?.eligible || !selectedDriver?.eligible || saving) return;
+    if (!selectedTruck?.eligible || !selectedDriver?.eligible || !selectedOrigin || !selectedDestination || saving) return;
+    if (selectedOrigin.sourceKey === selectedDestination.sourceKey) { setFormError('Origin and destination must be different warehouses.'); return; }
+    if (!window.confirm(`Assign ${selectedTruck.plate_number} from ${selectedOrigin.name} to ${selectedDestination.name}?`)) return;
     setSaving(true);
     setFormError('');
     try {
@@ -211,10 +260,27 @@ export default function TripManagement({ role }: { role: Role }) {
           </select>
           {selectedDriver && <p className="text-xs text-slate-500">{selectedDriver.name} · {selectedDriver.email} · active on {selectedTruck?.plate_number}</p>}
 
-          {[['Origin', 'origin'], ['Destination', 'destination']].map(([label, key]) => <div key={key}>
-            <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">{label}</label>
-            <input required maxLength={255} className="input-field w-full" value={form[key as 'origin' | 'destination']} onChange={(e) => setForm((old) => ({ ...old, [key]: e.target.value }))} />
-          </div>)}
+          {warehouseError && <div className="space-y-2"><ErrorAlert message={warehouseError} /><button type="button" className="btn-ghost" onClick={loadWarehouses} disabled={warehousesLoading}>Refresh warehouses</button></div>}
+          {!warehouseError && warehouses.length === 0 && !warehousesLoading && <p className="text-sm text-amber-800">No eligible warehouses found in the current dataset. Please check warehouse availability or refresh the data.</p>}
+          {(['origin', 'destination'] as const).map((field) => {
+            const label = field === 'origin' ? 'Origin' : 'Destination';
+            const selected = field === 'origin' ? selectedOrigin : selectedDestination;
+            const search = field === 'origin' ? originSearch : destinationSearch;
+            const setSearch = field === 'origin' ? setOriginSearch : setDestinationSearch;
+            return <div key={field} className="space-y-1">
+              <label className="block text-xs font-semibold uppercase text-slate-500">{label} warehouse</label>
+              <div className="flex gap-2"><input className="input-field min-w-0 flex-1" placeholder="Search name, location, or dataset ID" value={search} onChange={(e) => setSearch(e.target.value)} disabled={warehousesLoading || !!warehouseError} />
+                <button type="button" className="btn-ghost whitespace-nowrap" onClick={() => setWarehouseMapTarget(field)} disabled={!warehouses.length}>Select on map</button></div>
+              <select required className="input-field w-full" value={selected?.sourceKey || ''} onChange={(e) => { const w = warehouses.find((item) => item.sourceKey === e.target.value); if (w) selectWarehouse(field, w); }} disabled={warehousesLoading || !!warehouseError || !warehouses.length}>
+                <option value="">{warehousesLoading ? 'Loading warehouses…' : 'Choose a warehouse…'}</option>
+                {matchingWarehouses(search).map((w) => <option key={w.sourceKey} value={w.sourceKey}>{w.name} · {w.district}, {w.state} · availability {w.availabilityStatus}</option>)}
+              </select>
+              {selected && <div className="rounded border p-2 text-xs text-slate-600"><p className="font-semibold text-slate-800">{selected.name}</p><p>{[selected.district, selected.state].filter(Boolean).join(', ')}</p><p>Operational availability: {selected.availabilityStatus}</p><p>{selected.latitude === null || selected.longitude === null ? 'Map coordinates unavailable' : `Coordinates: ${selected.latitude}, ${selected.longitude}`}</p></div>}
+            </div>;
+          })}
+          {warehousesLoading && <Spinner />}
+          {selectedOrigin && selectedDestination && routePreview && <p className="text-xs text-slate-600">{routePreview.status === 'available' ? `Road route estimate: ${Number(routePreview.distance_km).toFixed(1)} km · ${(Number(routePreview.duration_minutes) / 60).toFixed(1)} h (routing estimate, not live traffic).` : routePreview.reason}</p>}
+          {!!warehouses.length && <button type="button" className="btn-ghost text-xs" onClick={loadWarehouses} disabled={warehousesLoading}>Refresh warehouse dataset ({warehouses.length.toLocaleString()})</button>}
           <label className="block text-xs font-semibold uppercase text-slate-500">Cargo Type</label>
           <select required className="input-field w-full" value={form.cargo_type} onChange={(e) => setForm((old) => ({ ...old, cargo_type: e.target.value }))}>
             <option value="">Select cargo type…</option>{CARGO_TYPES.map((cargo) => <option key={cargo}>{cargo}</option>)}
@@ -223,11 +289,12 @@ export default function TripManagement({ role }: { role: Role }) {
           <label className="block text-xs font-semibold uppercase text-slate-500">Shipment Notes</label>
           <textarea rows={3} maxLength={4000} className="input-field w-full" value={form.notes} onChange={(e) => setForm((old) => ({ ...old, notes: e.target.value }))} />
           {formError && <ErrorAlert message={formError} />}
-          <button className="btn-primary w-full" type="submit" disabled={saving || !selectedTruck?.eligible || !selectedDriver?.eligible || (form.cargo_type === 'Other' && !otherCargo.trim())}>
+          <button className="btn-primary w-full" type="submit" disabled={saving || !selectedTruck?.eligible || !selectedDriver?.eligible || !selectedOrigin || !selectedDestination || (form.cargo_type === 'Other' && !otherCargo.trim())}>
             {saving ? 'Assigning…' : 'Assign Trip'}
           </button>
         </form>
       </Modal>}
+      {warehouseMapTarget && <WarehouseMapPicker warehouses={warehouses} selected={warehouseMapTarget === 'origin' ? selectedOrigin : selectedDestination} onSelect={handleMapSelect} onClose={() => setWarehouseMapTarget(null)} />}
       {selectedTrip && <Modal title={`Trip ${selectedTrip.id.slice(0, 8).toUpperCase()}`} onClose={() => setSelectedTrip(null)}>
         <div className="space-y-3 text-sm">
           <div className="flex justify-between"><span className="text-slate-500">Status</span><StatusBadge status={selectedTrip.status} /></div>

@@ -18,6 +18,22 @@ function validUuid(value: string) {
 export class TripsController {
   constructor(private readonly trips: TripsService) {}
 
+  @Get('warehouses')
+  async warehouses(@Req() req: Request, @Query('q') query?: string) {
+    userFrom(req);
+    if (query !== undefined && (typeof query !== 'string' || query.length > 200)) throw new BadRequestException('Warehouse search query is too long.');
+    return this.trips.listWarehouses(query);
+  }
+
+  @Post('warehouse-route-preview')
+  async warehouseRoutePreview(@Req() req: Request, @Body() body: any) {
+    userFrom(req);
+    if (typeof body?.origin_warehouse_id !== 'string' || typeof body?.destination_warehouse_id !== 'string') {
+      throw new BadRequestException('Origin and destination warehouse IDs are required.');
+    }
+    return this.trips.previewWarehouseRoute(body.origin_warehouse_id, body.destination_warehouse_id);
+  }
+
   @Get('resources')
   async resources(@Req() req: Request) {
     const user = userFrom(req);
@@ -51,6 +67,10 @@ export class TripsController {
     }
     if (body.notes !== undefined && body.notes !== null && typeof body.notes !== 'string') {
       throw new BadRequestException('Shipment notes must be text.');
+    }
+    if (body.origin_warehouse_id !== undefined && typeof body.origin_warehouse_id !== 'string' ||
+        body.destination_warehouse_id !== undefined && typeof body.destination_warehouse_id !== 'string') {
+      throw new BadRequestException('Warehouse IDs must be text identifiers from the warehouse dataset.');
     }
     return this.trips.createTrip(user, body);
   }

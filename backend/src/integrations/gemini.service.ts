@@ -46,7 +46,7 @@ export class GeminiService {
           contents,
           ...(enableTools ? {
             tools: [{ functionDeclarations: this.tools.declarations() }],
-            toolConfig: { functionCallingConfig: { mode: 'AUTO', allowedFunctionNames: this.tools.declarations().map(item => item.name) } },
+            toolConfig: { functionCallingConfig: { mode: 'AUTO' } },
           } : {}),
           generationConfig: { temperature: 0.2, maxOutputTokens: 700 },
         }),

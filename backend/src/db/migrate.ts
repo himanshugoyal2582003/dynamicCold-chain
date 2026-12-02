@@ -1,16 +1,27 @@
 import * as dotenv from 'dotenv';
 import { readdir, readFile } from 'fs/promises';
 import { join, resolve } from 'path';
-import { Pool } from 'pg';
+import { Pool as PgPool } from 'pg';
+import { Pool as NeonPool, neonConfig } from '@neondatabase/serverless';
 
 dotenv.config({ path: resolve(__dirname, '../../.env') });
 dotenv.config({ path: resolve(__dirname, '../../../.env.local') });
+
+function createMigrationPool(connectionString: string): PgPool {
+  if (process.env.NEON_USE_HTTP === 'true') {
+    if (typeof globalThis.WebSocket !== 'undefined') {
+      neonConfig.webSocketConstructor = globalThis.WebSocket;
+    }
+    return new NeonPool({ connectionString }) as unknown as PgPool;
+  }
+  return new PgPool({ connectionString });
+}
 
 async function migrate() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error('DATABASE_URL is required to run migrations.');
 
-  const pool = new Pool({ connectionString });
+  const pool = createMigrationPool(connectionString);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

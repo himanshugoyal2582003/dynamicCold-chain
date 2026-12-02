@@ -5,6 +5,8 @@ import {
 import { NeonService } from '../neon/neon.service';
 import { TrackingGateway } from '../tracking/tracking.gateway';
 import { BrevoService } from '../integrations/brevo.service';
+import { WarehouseService } from '../rescue/warehouse.service';
+import { RoutingService } from '../rescue/routing.service';
 
 const TRIP_STATUSES = ['ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'];
 
@@ -22,6 +24,8 @@ export class TripsService {
   constructor(
     private readonly neon: NeonService,
     private readonly gateway: TrackingGateway,
+    @Optional() private readonly warehouses?: WarehouseService,
+    @Optional() private readonly routing?: RoutingService,
     @Optional() private readonly brevoService?: BrevoService,
   ) {}
 
@@ -29,6 +33,25 @@ export class TripsService {
     const sql = this.neon.getSql();
     if (!sql) throw new ServiceUnavailableException('Persistent database is unavailable.');
     return sql;
+  }
+
+  listWarehouses(query?: string) {
+    if (!this.warehouses) throw new ServiceUnavailableException('Warehouse dataset is unavailable.');
+    return { warehouses: this.warehouses.search(query), total: this.warehouses.getTotalWarehouses(), availabilitySemantics: 'UNKNOWN means operational availability is not provided by this source; records are selectable as location endpoints only.' };
+  }
+
+  async previewWarehouseRoute(originId: string, destinationId: string) {
+    const origin = this.warehouses?.findById(originId);
+    const destination = this.warehouses?.findById(destinationId);
+    if (!origin || !destination) throw new BadRequestException('Select two warehouses from the current dataset.');
+    if (!this.routing) return { status: 'unavailable', reason: 'Road routing service is unavailable.' };
+    try {
+      const route = await this.routing.getRoute(origin, destination);
+      return { status: 'available', source: 'road_routing_estimate', distance_km: route.distanceKm,
+        duration_minutes: route.durationMinutes, coordinates: route.coordinates };
+    } catch {
+      return { status: 'unavailable', reason: 'Road route could not be calculated; trip assignment remains available.' };
+    }
   }
 
   async getResources(role: string, userId: string) {
@@ -66,6 +89,7 @@ export class TripsService {
 
   async createTrip(actor: { sub: string; role: string; truckId?: string | null }, input: {
     truck_id: string; user_id: string; origin: string; destination: string; cargo_type: string; notes?: string;
+    origin_warehouse_id?: string; destination_warehouse_id?: string;
   }, approval?: FleetApproval) {
     if (!['admin', 'owner', 'truckUser'].includes(actor.role)) throw new ForbiddenException('Only administrators, fleet owners, and assigned drivers can assign trips.');
     if (actor.role === 'truckUser' && (!actor.truckId || input.truck_id !== actor.truckId || input.user_id !== actor.sub)) {
@@ -77,8 +101,17 @@ export class TripsService {
     if (input.notes !== undefined && input.notes !== null && typeof input.notes !== 'string') {
       throw new BadRequestException('Shipment notes must be text.');
     }
-    const origin = input.origin.trim();
-    const destination = input.destination.trim();
+    const originWarehouse = input.origin_warehouse_id ? this.warehouses?.findById(input.origin_warehouse_id) : null;
+    const destinationWarehouse = input.destination_warehouse_id ? this.warehouses?.findById(input.destination_warehouse_id) : null;
+    if (input.origin_warehouse_id || input.destination_warehouse_id) {
+      if (!originWarehouse || !destinationWarehouse) throw new BadRequestException('Selected warehouse was not found in the current warehouse dataset. Refresh and select again.');
+      if (originWarehouse.sourceKey === destinationWarehouse.sourceKey) throw new BadRequestException('Origin and destination must be different warehouses.');
+      if (originWarehouse.availabilityStatus !== 'UNKNOWN' || destinationWarehouse.availabilityStatus !== 'UNKNOWN') {
+        throw new ConflictException('Selected warehouse is no longer eligible for trip assignment. Refresh the warehouse list.');
+      }
+    }
+    const origin = originWarehouse ? `${originWarehouse.name}, ${originWarehouse.district}, ${originWarehouse.state}` : input.origin.trim();
+    const destination = destinationWarehouse ? `${destinationWarehouse.name}, ${destinationWarehouse.district}, ${destinationWarehouse.state}` : input.destination.trim();
     const cargoType = input.cargo_type.trim();
     const notes = input.notes?.trim() || null;
     if (!origin || origin.length > 255 || !destination || destination.length > 255) throw new BadRequestException('Origin and destination are required and must be at most 255 characters.');
@@ -86,6 +119,7 @@ export class TripsService {
     if (notes && notes.length > 4000) throw new BadRequestException('Shipment notes must be at most 4000 characters.');
 
     let results: any[][];
+    const wh = approval ? 16 : 10;
     try {
       results = await this.neon.runTransaction([
         ...(approval ? [
@@ -108,8 +142,12 @@ export class TripsService {
         },
         {
           text: `WITH created AS (
-                   INSERT INTO trips (truck_id, user_id, origin, destination, cargo_type, notes, status, started_at)
-                   SELECT t.id, d.id, $3::text, $4::text, $5::text, $6, 'ASSIGNED', NULL
+                   INSERT INTO trips (truck_id, user_id, origin, destination, cargo_type, notes, status, started_at,
+                     origin_warehouse_id, destination_warehouse_id, origin_latitude, origin_longitude,
+                     destination_latitude, destination_longitude)
+                   SELECT t.id, d.id, $3::text, $4::text, $5::text, $6, 'ASSIGNED', NULL,
+                     $${wh}::text, $${wh + 1}::text, $${wh + 2}::numeric, $${wh + 3}::numeric,
+                     $${wh + 4}::numeric, $${wh + 5}::numeric
                    FROM trucks t JOIN users d ON d.id = $2::uuid
                    WHERE t.id = $1::uuid AND t.active = true AND t.status = 'available'
                      AND d.role = 'truckUser' AND d.active = true AND d.owner_id = t.owner_id
@@ -150,7 +188,10 @@ export class TripsService {
                  ) SELECT * FROM created`,
           values: [input.truck_id, input.user_id, origin, destination, cargoType, notes, actor.role, actor.sub, actor.sub,
             ...(approval ? [approval.shipmentId,approval.ownerId,approval.profileRevision,approval.healthWindow,
-              approval.durationSeconds,approval.expiresAt] : [])],
+              approval.durationSeconds,approval.expiresAt] : []),
+            originWarehouse?.sourceKey ?? null, destinationWarehouse?.sourceKey ?? null,
+            originWarehouse?.latitude ?? null, originWarehouse?.longitude ?? null,
+            destinationWarehouse?.latitude ?? null, destinationWarehouse?.longitude ?? null],
         },
       ]);
     } catch (error: any) {

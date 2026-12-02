@@ -82,6 +82,11 @@ test('live telemetry validation', async t => {
 test('dataset is loaded from the build and ranked without inferring facility data', async () => {
     const warehouses = new WarehouseService();
     assert.equal(warehouses.getTotalWarehouses(), 4928);
+    const first = warehouses.getAllWarehouses()[0];
+    assert.equal(warehouses.search(first.name)[0].sourceKey, first.sourceKey);
+    assert.equal(warehouses.search(first.sourceKey)[0].sourceKey, first.sourceKey);
+    assert.equal(warehouses.search(first.state)[0].sourceKey, first.sourceKey);
+    assert.equal(warehouses.findById(first.sourceKey).name, first.name);
     const origin = { latitude: 28.61, longitude: 77.21 };
     const nearby = warehouses.findNearest(origin.latitude, origin.longitude, 3);
     assert.equal(nearby.length, 3);

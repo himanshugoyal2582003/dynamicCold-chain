@@ -6,12 +6,13 @@ import { createHash } from 'crypto';
 export interface Warehouse {
     sourceKey: string;
     name: string;
-    latitude: number;
-    longitude: number;
+    latitude: number | null;
+    longitude: number | null;
     state: string;
     district: string;
     isVerified: boolean;
     availabilityStatus: 'UNKNOWN';
+    code?: string;
 }
 
 export interface NearbyWarehouse extends Warehouse {
@@ -57,17 +58,15 @@ export class WarehouseService {
             const latitude = record.la;
             const longitude = record.lo;
 
-            if (!name || !this.validCoordinates(latitude, longitude)) {
-                continue;
-            }
+            if (!name) continue;
 
             const state = String(record.s ?? '').trim();
             const district = String(record.d ?? '').trim();
 
             const identity = [
                 name.toLowerCase(),
-                latitude.toFixed(6),
-                longitude.toFixed(6),
+                Number.isFinite(latitude) ? latitude.toFixed(6) : 'no-latitude',
+                Number.isFinite(longitude) ? longitude.toFixed(6) : 'no-longitude',
                 state.toLowerCase(),
                 district.toLowerCase()
             ].join('|');
@@ -83,8 +82,8 @@ export class WarehouseService {
             unique.set(sourceKey, {
                 sourceKey,
                 name,
-                latitude,
-                longitude,
+                latitude: this.validCoordinates(latitude, longitude) ? latitude : null,
+                longitude: this.validCoordinates(latitude, longitude) ? longitude : null,
                 state,
                 district,
                 isVerified: false,
@@ -154,13 +153,14 @@ export class WarehouseService {
         }
 
         return this.warehouses
+            .filter(warehouse => warehouse.latitude !== null && warehouse.longitude !== null)
             .map(warehouse => ({
                 ...warehouse,
                 distanceKm: this.haversineDistance(
                     latitude,
                     longitude,
-                    warehouse.latitude,
-                    warehouse.longitude
+                    warehouse.latitude!,
+                    warehouse.longitude!
                 )
             }))
             .filter(warehouse => warehouse.distanceKm <= radiusKm)
@@ -192,5 +192,18 @@ export class WarehouseService {
 
     getAllWarehouses(): Warehouse[] {
         return this.warehouses.map(warehouse => ({ ...warehouse }));
+    }
+
+    findById(sourceKey: string): Warehouse | null {
+        const record = this.warehouses.find(warehouse => warehouse.sourceKey === sourceKey);
+        return record ? { ...record } : null;
+    }
+
+    search(query?: string): Warehouse[] {
+        const needle = query?.trim().toLocaleLowerCase();
+        const all = this.getAllWarehouses();
+        if (!needle) return all;
+        return all.filter((warehouse) => [warehouse.name, warehouse.sourceKey, warehouse.state, warehouse.district]
+            .some((field) => field.toLocaleLowerCase().includes(needle)));
     }
 }

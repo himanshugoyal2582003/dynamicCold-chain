@@ -1,0 +1,13 @@
+# Warehouse-Based Trip Assignment
+
+Trip assignment reuses `WarehouseService` and its existing bundled source at `backend/src/rescue/data/warehouses.json` (the same source used by Rescue). Records use abbreviated source fields `n` (name), `la` (latitude), `lo` (longitude), `s` (state), and `d` (district). `sourceKey` is a deterministic SHA-256 identifier derived from those fields; the dataset does not provide a warehouse code, full street address, capacity, verified operational state, or cargo compatibility.
+
+Authenticated trip managers load all records through `GET /api/trips/warehouses`; optional `q` searches name, dataset key, district, and state. The current bundled service returns 4,928 valid named records. Records lacking valid coordinates are retained for dropdown selection but excluded from map markers and route preview. Dataset loading errors are surfaced as API failures; warehouse data is not copied into a second list.
+
+The dataset marks all facilities `UNKNOWN` for operational availability and unverified. Assignment treats the records as source/destination locations only, not as confirmation of operationally available storage capacity. Unknown is shown explicitly and is not represented as `AVAILABLE`. This location-only selection rule is necessary because the bundled dataset has no current availability feed. No cargo compatibility or capacity validation is possible from its fields.
+
+Origin/destination selection sends the stable source keys to the backend. The server resolves them against the currently loaded source and rejects unknown keys or identical locations. Existing human-readable origin/destination columns remain populated for compatibility; additive trip columns preserve warehouse keys and coordinate snapshots. Existing trips and legacy clients remain supported with null warehouse references. Apply `014_trip_warehouse_references.sql` before using the updated trip assignment API.
+
+The picker uses the existing Leaflet dependency and OpenStreetMap tiles; only valid source coordinates are marked. A best-effort route preview calls the existing OSRM-backed `RoutingService`, returning distance and duration only when the configured provider succeeds. Preview failure does not block assignment and is not described as live traffic. The route is not automatically approved as an operational dispatch plan.
+
+To update the dataset, replace/update the existing JSON source while preserving its source schema, then restart the backend. Set the existing `WAREHOUSE_DATA_PATH` environment variable only when an alternate maintained dataset is intentionally configured. Do not add made-up coordinates or availability statuses.

@@ -10,11 +10,11 @@ import { WarehouseService } from './warehouse.service';
 
 @Module({
     imports: [IotModule],
-    exports: [RoutingService],
     controllers: [RescueController],
     providers: [
         RescueService, RescueLocationService, RescueRankingService,
         RescueTelemetryService, RoutingService, WarehouseService
-    ]
+    ],
+    exports: [RoutingService, WarehouseService]
 })
 export class RescueModule {}

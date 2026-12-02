@@ -4,7 +4,11 @@ import math
 import os
 import secrets
 import re
+from pathlib import Path
+from dotenv import load_dotenv
 from threading import Lock
+
+load_dotenv(Path(__file__).resolve().with_name(".env"))
 import requests
 from datetime import datetime, timezone
 from typing import Dict, List, Set, Optional
