@@ -37,6 +37,20 @@ FEATURES = {
         "incident_count": ("Recorded incidents", "count", "Review recorded incidents and address unresolved operational issues."),
         "trip_count": ("Trip history", "count", None),
         "months_in_service": ("Time in service", "months", None),
+        "temperature_excursion_count": ("Temperature excursion count", "count", "Investigate recorded excursions and refrigeration performance."),
+        "average_temperature_deviation_c": ("Average temperature deviation", "C", "Review temperature excursions and refrigeration performance."),
+        "maximum_temperature_deviation_c": ("Maximum temperature deviation", "C", "Investigate the maximum temperature deviation."),
+        "door_open_event_count": ("Door-open events", "count", "Review loading procedures and reduce door-open duration."),
+        "prior_operational_incident_count": ("Prior operational incidents", "count", "Review prior operational incidents."),
+        "prior_completed_trip_count": ("Prior completed trips", "count", None),
+        "vehicle_age_months": ("Vehicle age", "months", None),
+        "sensor_observation_count": ("Sensor observation count", "count", None),
+        "sensor_missing_rate": ("Missing sensor reading rate", "rate", "Inspect sensor coverage and repair missing telemetry."),
+        "sensor_stale_rate": ("Stale sensor reading rate", "rate", "Inspect telemetry freshness and sensor connectivity."),
+        "route_risk_score": ("Route risk score", "score", "Review route exposure and transit planning."),
+        "shipment_value": ("Insured shipment value", "currency units", None),
+        "estimated_transit_hours": ("Estimated transit duration", "hours", "Review transit duration and delivery planning."),
+        "maintenance_score": ("Vehicle maintenance score", "score", "Review refrigeration and vehicle maintenance records."),
     },
 }
 
@@ -185,6 +199,27 @@ class ExplainabilityService:
             )
         except Exception:
             return self.unavailable(model_type, explained_output, score, status="failed")
+
+    def explain_tabular(self, predict_fn, values, background, feature_names, score,
+                        model_type, explained_output, unit="probability"):
+        """Approximate Shapley values for the exact supplied tabular output."""
+        try:
+            import shap
+
+            inputs = np.asarray(values, dtype=np.float64).reshape(1, -1)
+            reference = np.asarray(background, dtype=np.float64)
+            if inputs.shape[1] != len(feature_names) or reference.ndim != 2 or reference.shape[1] != inputs.shape[1]:
+                raise ValueError("Feature order or background dimensions do not match")
+            explainer = shap.Explainer(predict_fn, reference, algorithm="permutation")
+            explanation = explainer(inputs, max_evals=max(2 * len(feature_names) + 1, 4 * len(feature_names)))
+            contributions = np.asarray(explanation.values, dtype=np.float64).reshape(-1)
+            base = float(np.asarray(explanation.base_values, dtype=np.float64).reshape(-1)[0])
+            return self._build(
+                contributions, inputs[0], feature_names, score, base,
+                model_type, explained_output, unit, "SHAP PermutationExplainer", approximate=True,
+            )
+        except Exception:
+            return self.unavailable(model_type, explained_output, score, status="unavailable")
 
     def _build(self, attributions, values, names, score, base_value,
                model_type, explained_output, default_unit, method, approximate):

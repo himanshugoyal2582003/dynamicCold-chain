@@ -300,14 +300,12 @@ class ColdChainLSTMEngine:
             with torch.no_grad():
                 out = self.insurance_model(seq_tensor)[0].numpy()
             risk_score = round(float(np.clip(5.0 + out[0] * 90.0, 5.0, 95.0)), 1)
-            multiplier = float(np.clip(0.75 + out[1] * 0.75, 0.78, 1.45))
         else:
             thermal_penalty = (temp_excursion_count * 9.5) + (avg_temp_deviation * 14.0)
             door_penalty = door_open_incidents * 5.0
             incident_penalty = incident_count * 20.0
             safety_credits = min(25.0, (trip_count * 1.5) + (months_in_service * 1.2))
             risk_score = round(float(np.clip(15.0 + thermal_penalty + door_penalty + incident_penalty - safety_credits, 5.0, 95.0)), 1)
-            multiplier = 0.90 if risk_score <= 25.0 else (1.0 if risk_score <= 55.0 else 1.25)
 
         if self.insurance_loaded:
             insurance_explanation = self.explainability.explain_sequence(
@@ -343,45 +341,26 @@ class ColdChainLSTMEngine:
                 rule_features, [0.0] * len(rule_features), insurance_rule, "risk-score points",
             )
 
-        factors: List[Dict[str, str]] = []
         if risk_score <= 28.0:
-            discount_pct = round(max(4.0, min(22.0, (1.0 - multiplier) * 100.0 if multiplier < 1.0 else 8.0)), 1)
-            current_price = round(eff_base * (1.0 - discount_pct / 100.0), 2)
-            price_change_pct = -discount_pct
-            risk_tier = "LOW_RISK (Discounted)"
-            recommendation = f"InsuranceLSTM: Superior cold-chain integrity. Qualified for a {discount_pct}% monthly safe-carrier discount."
-            factors.append({"factor": "LSTM Safe Thermal Sequence", "impact": f"-{round(discount_pct * 0.6, 1)}% Discount"})
-            factors.append({"factor": "Consistent Humidity & Door Seal", "impact": f"-{round(discount_pct * 0.4, 1)}% Discount"})
+            risk_tier = "LOW_RISK (baseline score)"
+            recommendation = "Low baseline model risk score. No insurance quote is available without validated claims pricing."
         elif risk_score <= 55.0:
-            current_price = round(eff_base, 2)
-            price_change_pct = 0.0
             risk_tier = "STANDARD"
-            recommendation = "InsuranceLSTM: Standard risk rating. Maintain target temperatures to unlock safe-carrier discounts."
-            factors.append({"factor": "Standard Operation Profile", "impact": "Baseline Rate Maintained"})
+            recommendation = "Moderate baseline model risk score. No insurance quote is available without validated claims pricing."
         else:
-            surcharge_pct = round(max(8.0, min(45.0, (multiplier - 1.0) * 100.0 if multiplier > 1.0 else 12.0)), 1)
-            current_price = round(eff_base * (1.0 + surcharge_pct / 100.0), 2)
-            price_change_pct = surcharge_pct
-            risk_tier = "HIGH_RISK (Surcharge)"
-            recommendation = f"InsuranceLSTM: Thermal stress & spoilage hazard detected. +{surcharge_pct}% surcharge applied to monthly premium."
-            if temp_excursion_count > 0:
-                factors.append({"factor": f"{temp_excursion_count} Temperature Excursion(s)", "impact": f"+{round(temp_excursion_count * 6.5, 1)}% Surcharge"})
-            if door_open_incidents > 0:
-                factors.append({"factor": f"{door_open_incidents} Door Sensor Breach(es)", "impact": f"+{round(door_open_incidents * 4.0, 1)}% Surcharge"})
-            if incident_count > 0:
-                factors.append({"factor": f"{incident_count} Reported Incident(s)", "impact": f"+{round(incident_count * 12.0, 1)}% Surcharge"})
+            risk_tier = "HIGH_RISK (baseline score)"
+            recommendation = "High baseline model risk score. Review the risk factors; no insurance quote is available without validated claims pricing."
 
-        adjustment_amount = round(current_price - eff_base, 2)
         return {
             "truck_id": truck_id,
             "base_price": eff_base,
-            "current_price": current_price,
-            "price_change_pct": price_change_pct,
+            "current_price": eff_base,
+            "price_change_pct": 0.0,
             "risk_score": risk_score,
             "risk_tier": risk_tier,
-            "adjustment_amount": adjustment_amount,
+            "adjustment_amount": 0.0,
             "recommendation": recommendation,
-            "pricing_factors": factors,
+            "pricing_factors": [],
             "model_type": "PyTorch-InsuranceLSTM" if self.insurance_loaded else "Rule-Fallback",
             "explanation": insurance_explanation,
         }

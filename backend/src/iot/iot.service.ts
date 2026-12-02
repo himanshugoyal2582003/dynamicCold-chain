@@ -518,7 +518,7 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
           ${p.good_env_rsl_hours ?? null}, ${p.bad_env_rsl_hours ?? null},
           ${p.environment_condition ?? null},
           ${insPrediction?.base_price ?? null},
-          ${insPrediction?.current_price ?? null},
+          ${insPrediction?.pricing_status === 'validated_expected_loss' ? insPrediction.estimated_premium : null},
           ${insPrediction?.risk_score ?? null},
           ${p.model_type ?? 'PyTorch-SpoilageLSTM'},
           ${p.route_recommendation}
@@ -622,6 +622,7 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
     const truckRows = await sql`SELECT * FROM trucks WHERE id = ${truckId}::uuid LIMIT 1;`;
     if (!truckRows || truckRows.length === 0) throw new Error('Truck not found');
     const truck = truckRows[0];
+    const snapshotAt = new Date().toISOString();
 
     // Compute metrics from telemetry history
     let hist: any = {};
@@ -629,11 +630,14 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
       const historyRows = await sql`
         SELECT
           COUNT(*)::int as total_points,
-          COUNT(CASE WHEN temperature > target_temp + 2.0 THEN 1 END)::int as excursions,
+          COUNT(CASE WHEN ABS(temperature - target_temp) > 2.0 THEN 1 END)::int as excursions,
           COUNT(CASE WHEN door_open = true THEN 1 END)::int as door_opens,
-          COALESCE(AVG(ABS(temperature - target_temp)), 0.3)::numeric(4,2) as avg_dev
+          AVG(ABS(temperature - target_temp))::numeric(8,3) as avg_dev,
+          MAX(ABS(temperature - target_temp))::numeric(8,3) as max_dev,
+          COUNT(*) FILTER (WHERE temperature IS NULL OR humidity IS NULL)::int as missing_sensor_rows
         FROM trip_telemetry_history
-        WHERE truck_id = ${truckId}::uuid;
+        WHERE truck_id = ${truckId}::uuid
+          AND recorded_at <= ${snapshotAt}::timestamptz;
       `;
       hist = historyRows[0] || {};
     } catch (e: any) {
@@ -641,14 +645,17 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
     }
 
     const incidentRows = await sql`
-      SELECT COUNT(*)::int as count FROM issues WHERE truck_id = ${truckId}::uuid;
+      SELECT COUNT(*)::int as count FROM issues
+      WHERE truck_id = ${truckId}::uuid AND created_at <= ${snapshotAt}::timestamptz;
     `;
     const incidentCount = incidentRows[0]?.count || 0;
 
     const tripsCountRows = await sql`
-      SELECT COUNT(*)::int as count FROM trips WHERE truck_id = ${truckId}::uuid;
+      SELECT COUNT(*)::int as count FROM trips
+      WHERE truck_id = ${truckId}::uuid AND status = 'COMPLETED'
+        AND ended_at <= ${snapshotAt}::timestamptz;
     `;
-    const tripCount = tripsCountRows[0]?.count || 5;
+    const tripCount = Number(tripsCountRows[0]?.count ?? 0);
 
     // Call AI/ML insurance pricing engine
     let aiResponse: any = null;
@@ -668,10 +675,16 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
           base_price: Number(truck.base_insurance_price) || 450.0,
           trip_count: tripCount,
           incident_count: incidentCount,
-          temp_excursion_count: hist.excursions || 0,
-          avg_temp_deviation: Number(hist.avg_dev) || 0.2,
-          door_open_incidents: hist.door_opens || 0,
-          months_in_service: 6,
+          temp_excursion_count: Number(hist.total_points) > 0 ? Number(hist.excursions) : null,
+          avg_temp_deviation: hist.avg_dev == null ? null : Number(hist.avg_dev),
+          door_open_incidents: Number(hist.total_points) > 0 ? Number(hist.door_opens) : null,
+          months_in_service: null,
+          currency: 'INR',
+          snapshot_at: snapshotAt,
+          sensor_observation_count: Number(hist.total_points) || 0,
+          maximum_temperature_deviation_c: hist.max_dev == null ? null : Number(hist.max_dev),
+          sensor_missing_rate: Number(hist.total_points) > 0
+            ? Number(hist.missing_sensor_rows || 0) / Number(hist.total_points) : null,
         }),
       });
       if (res.ok) {
@@ -685,28 +698,36 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (!aiResponse) {
-      // Fallback calculation
-      const hasExcursions = (hist.excursions || 0) > 2;
       aiResponse = {
-        base_price: 450.0,
-        current_price: hasExcursions ? 495.0 : 405.0,
-        price_change_pct: hasExcursions ? 10.0 : -10.0,
-        risk_score: hasExcursions ? 65.0 : 18.0,
-        risk_tier: hasExcursions ? 'HIGH_RISK (Surcharge)' : 'LOW_RISK (Discounted)',
-        recommendation: hasExcursions ? 'Thermal excursions observed. Premium surcharged.' : 'Compliance discount applied.',
+        base_price: Number(truck.base_insurance_price) || 450.0,
+        current_price: Number(truck.current_insurance_price) || Number(truck.base_insurance_price) || 450.0,
+        price_change_pct: 0,
+        risk_score: null,
+        risk_tier: 'UNAVAILABLE',
+        recommendation: 'Insurance model is unavailable. No risk refresh or premium quote was produced.',
         pricing_factors: [],
+        pricing_status: 'unavailable',
+        premium_multiplier: null,
+        estimated_premium: null,
+        warnings: ['AI insurance service did not respond; no fallback quote was calculated.'],
       };
     }
 
-    // Persist updated insurance pricing in Neon DB
-    await sql`
-      UPDATE trucks
-      SET
-        current_insurance_price = ${aiResponse.current_price},
-        insurance_risk_score = ${aiResponse.risk_score},
-        insurance_status = ${aiResponse.price_change_pct < 0 ? 'discounted' : aiResponse.price_change_pct > 0 ? 'surcharged' : 'standard'}
-      WHERE id = ${truckId}::uuid;
-    `;
+    // Only validated expected-loss pricing can change the persisted premium.
+    if (aiResponse.pricing_status === 'validated_expected_loss'
+        && Number.isFinite(Number(aiResponse.estimated_premium))) {
+      await sql`
+        UPDATE trucks
+        SET current_insurance_price = ${aiResponse.estimated_premium},
+            insurance_risk_score = ${aiResponse.risk_score},
+            insurance_status = CASE
+              WHEN ${aiResponse.estimated_premium} < ${aiResponse.base_price} THEN 'discounted'
+              WHEN ${aiResponse.estimated_premium} > ${aiResponse.base_price} THEN 'surcharged'
+              ELSE 'standard'
+            END
+        WHERE id = ${truckId}::uuid;
+      `;
+    }
 
     return aiResponse;
   }

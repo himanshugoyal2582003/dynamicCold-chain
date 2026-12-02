@@ -242,9 +242,9 @@ export default function OwnerDashboard() {
         method: 'POST',
       });
       const ins = res.insurance;
-      setSuccess(
-        `Dynamic AI Insurance updated for ${plateNumber}: New rate ₹${ins.current_price}/mo (${ins.risk_tier || 'Recalculated'}) - ${ins.recommendation || 'Updated'}`
-      );
+      setSuccess(ins.pricing_status === 'validated_expected_loss'
+        ? `Validated expected-loss estimate updated for ${plateNumber}: ${ins.currency || 'INR'} ${ins.estimated_premium}.`
+        : `Risk review completed for ${plateNumber}; no insurance quote was produced (${ins.pricing_status || 'pricing status unavailable'}).`);
       loadData();
     } catch (err: any) {
       setError(`Insurance calculation failed: ${err.message}`);
@@ -333,11 +333,12 @@ export default function OwnerDashboard() {
 
   const connectedIotCount = trucks.filter(t => Boolean(t.iot_connection_number)).length;
   const expiringCount = trucks.filter(t => t.insurance_expiring || t.permit_expiring || t.fitness_expiring).length;
-  const discountedCount = trucks.filter(t => t.insurance_status === 'discounted' || Number(t.current_insurance_price) < Number(t.base_insurance_price)).length;
-  const surchargedCount = trucks.filter(t => t.insurance_status === 'surcharged' || Number(t.current_insurance_price) > Number(t.base_insurance_price)).length;
-  const avgPremium = trucks.length > 0
-    ? (trucks.reduce((acc, t) => acc + (Number(t.current_insurance_price) || 450), 0) / trucks.length).toFixed(0)
-    : '450';
+  const storedBelowBaseCount = trucks.filter(t => t.current_insurance_price != null && t.base_insurance_price != null && Number.isFinite(Number(t.current_insurance_price)) && Number.isFinite(Number(t.base_insurance_price)) && Number(t.current_insurance_price) < Number(t.base_insurance_price)).length;
+  const storedAboveBaseCount = trucks.filter(t => t.current_insurance_price != null && t.base_insurance_price != null && Number.isFinite(Number(t.current_insurance_price)) && Number.isFinite(Number(t.base_insurance_price)) && Number(t.current_insurance_price) > Number(t.base_insurance_price)).length;
+  const storedPremiums = trucks.filter(t => t.current_insurance_price != null).map(t => Number(t.current_insurance_price)).filter(Number.isFinite);
+  const avgPremium = storedPremiums.length
+    ? (storedPremiums.reduce((sum, value) => sum + value, 0) / storedPremiums.length).toFixed(0)
+    : 'Unavailable';
 
   if (loading || !user) return null;
 
@@ -802,7 +803,7 @@ export default function OwnerDashboard() {
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">1-Minute LSTM Spoilage & Insurance History (Neon DB)</h3>
                   <p className="text-xs text-slate-500">
-                    Per-minute SpoilageLSTM (Good vs. Bad environment shelf-life) and InsuranceLSTM premium predictions.
+                    Spoilage risk history and legacy premium records; no validated claim probability or new insurance quote.
                   </p>
                 </div>
                 <span className="text-xs font-mono text-slate-500">{lstmLogs.length} records</span>
@@ -820,7 +821,7 @@ export default function OwnerDashboard() {
                       <th>Spoilage Risk</th>
                       <th>Good Env RSL</th>
                       <th>Bad Env RSL</th>
-                      <th>LSTM Insurance</th>
+                      <th>Legacy Premium Record</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -840,7 +841,7 @@ export default function OwnerDashboard() {
                           {row.bad_env_rsl_hours ?? '—'} hrs
                         </td>
                         <td className="font-mono font-semibold tabular-nums">
-                          ₹{Number(row.predicted_insurance_price ?? row.truck_current_price ?? 450).toFixed(2)}/mo
+                          {row.predicted_insurance_price != null ? `₹${Number(row.predicted_insurance_price).toFixed(2)}/mo INR (legacy)` : 'No validated quote'}
                         </td>
                       </tr>
                     ))}
@@ -928,17 +929,17 @@ export default function OwnerDashboard() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="card p-4">
                 <p className="text-2xl font-bold tabular-nums text-amber-700">₹{avgPremium}<span className="text-xs text-slate-500 font-normal">/mo</span></p>
-                <p className="text-xs uppercase font-medium tracking-wide mt-1 text-slate-500">Average Premium / Truck</p>
+                <p className="text-xs uppercase font-medium tracking-wide mt-1 text-slate-500">Average Stored Premium (Legacy, INR)</p>
               </div>
 
               <div className="card p-4">
-                <p className="text-2xl font-bold tabular-nums text-emerald-700">{discountedCount}</p>
-                <p className="text-xs uppercase font-medium tracking-wide mt-1 text-slate-500">Discounted Fleet (Safe Temp)</p>
+                <p className="text-2xl font-bold tabular-nums text-emerald-700">{storedBelowBaseCount}</p>
+                <p className="text-xs uppercase font-medium tracking-wide mt-1 text-slate-500">Legacy Values Below Base</p>
               </div>
 
               <div className="card p-4">
-                <p className="text-2xl font-bold tabular-nums text-red-700">{surchargedCount}</p>
-                <p className="text-xs uppercase font-medium tracking-wide mt-1 text-slate-500">Surcharged (Thermal Excursion)</p>
+                <p className="text-2xl font-bold tabular-nums text-red-700">{storedAboveBaseCount}</p>
+                <p className="text-xs uppercase font-medium tracking-wide mt-1 text-slate-500">Legacy Values Above Base</p>
               </div>
 
               <div className="card p-4">
@@ -952,9 +953,9 @@ export default function OwnerDashboard() {
               <div className="flex items-center gap-2">
                 <span className="text-lg">⚡</span>
                 <div>
-                  <span className="font-bold text-amber-800">Dual-LSTM Underwriting Active:</span>
+                  <span className="font-bold text-amber-800">Insurance Pricing Disabled:</span>
                   <span className="text-slate-600 ml-1">
-                    Insurance premiums automatically adjust via InsuranceLSTM using Admin base rates, SpoilageLSTM predictions, and 1-minute Neon DB logs.
+                    No genuine claims labels or approved actuarial loss assumptions are configured. Stored premiums are legacy records; risk review does not create a new quote.
                   </span>
                 </div>
               </div>
@@ -999,9 +1000,9 @@ export default function OwnerDashboard() {
                     <tr>
                       <th>Truck & Specs</th>
                       <th>Driver & IoT</th>
-                      <th>Dynamic Status</th>
+                      <th>Legacy Status</th>
                       <th>Base Rate</th>
-                      <th>Dynamic Monthly Premium</th>
+                      <th>Legacy Stored Premium (INR)</th>
                       <th>Risk Score</th>
                       <th>Policy Expiry</th>
                       <th>AI Underwriting</th>
@@ -1009,11 +1010,8 @@ export default function OwnerDashboard() {
                   </thead>
                   <tbody>
                     {filteredTrucks.map(t => {
-                      const basePrice = Number(t.base_insurance_price) || 450;
-                      const currentPrice = Number(t.current_insurance_price) || 450;
-                      const diff = currentPrice - basePrice;
-                      const isDiscounted = diff < 0 || t.insurance_status === 'discounted';
-                      const isSurcharged = diff > 0 || t.insurance_status === 'surcharged';
+                      const basePrice = t.base_insurance_price == null ? Number.NaN : Number(t.base_insurance_price);
+                      const currentPrice = t.current_insurance_price == null ? Number.NaN : Number(t.current_insurance_price);
                       const isCalculating = recalculatingId === t.id;
 
                       return (
@@ -1033,51 +1031,31 @@ export default function OwnerDashboard() {
                           </td>
 
                           <td>
-                            {isDiscounted ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-emerald-950/60 text-emerald-300 border border-emerald-500/40">
-                                <span>🟢</span> Discounted (-10%)
-                              </span>
-                            ) : isSurcharged ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-red-950/60 text-red-300 border border-red-500/40">
-                                <span>🔴</span> Surcharged (+10%)
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
-                                Standard Rate
-                              </span>
-                            )}
+                            <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-950/40 px-2.5 py-1 text-xs font-medium text-amber-200">
+                              Stored status: {t.insurance_status || 'unknown'} (legacy)
+                            </span>
                           </td>
 
                           <td className="font-mono text-xs text-slate-600 tabular-nums">
-                            ₹{basePrice.toFixed(2)}/mo
+                            {Number.isFinite(basePrice) ? `₹${basePrice.toFixed(2)}/mo INR` : 'Unavailable'}
                           </td>
 
                           <td>
                             <div className="font-bold text-base tabular-nums text-amber-700">
-                              ₹{currentPrice.toFixed(2)}
-                              <span className="text-xs font-normal text-slate-500">/mo</span>
+                              {Number.isFinite(currentPrice) ? `₹${currentPrice.toFixed(2)}` : 'Unavailable'}
+                              {Number.isFinite(currentPrice) && <span className="text-xs font-normal text-slate-500">/mo INR</span>}
                             </div>
                             <div className="text-[11px] font-mono">
-                              {diff < 0 ? (
-                                <span className="text-emerald-700">Saved ₹{Math.abs(diff).toFixed(2)}/mo</span>
-                              ) : diff > 0 ? (
-                                <span className="text-red-700">+₹{diff.toFixed(2)} excursion fee</span>
-                              ) : (
-                                <span className="text-slate-500">Standard tier</span>
-                              )}
+                              <span className="text-amber-800">Historical stored amount; not a new quote</span>
                             </div>
                           </td>
 
                           <td>
                             <div className="font-mono text-xs font-semibold tabular-nums text-white">
-                              {Number(t.insurance_risk_score || 15).toFixed(1)} / 100
+                              {t.insurance_risk_score != null ? `${Number(t.insurance_risk_score).toFixed(1)} / 100` : 'Unavailable'}
                             </div>
                             <div className="text-[10px] text-gray-400">
-                              {Number(t.insurance_risk_score || 15) < 30
-                                ? 'Low Thermal Risk'
-                                : Number(t.insurance_risk_score || 15) < 60
-                                ? 'Moderate Risk'
-                                : 'High Excursion Risk'}
+                              {t.insurance_risk_score != null ? 'Stored baseline score, not claim probability' : 'No stored risk score'}
                             </div>
                           </td>
 
@@ -1095,7 +1073,7 @@ export default function OwnerDashboard() {
                                 disabled={isCalculating}
                                 onClick={() => handleRecalculateInsurance(t.id, t.plate_number)}
                                 className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition-all flex items-center gap-1 whitespace-nowrap"
-                                title="Run real-time IoT AI dynamic insurance calculation"
+                                title="Review baseline insurance risk and pricing availability"
                               >
                                 {isCalculating ? (
                                   <>
@@ -1105,7 +1083,7 @@ export default function OwnerDashboard() {
                                 ) : (
                                   <>
                                     <span>⚡</span>
-                                    <span>Recalculate AI</span>
+                                    <span>Review Risk</span>
                                   </>
                                 )}
                               </button>
@@ -1220,7 +1198,7 @@ export default function OwnerDashboard() {
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">1-Minute LSTM Spoilage & Insurance History (Neon DB)</h3>
                   <p className="text-xs text-slate-500">
-                    Per-minute SpoilageLSTM (Good vs. Bad environment shelf-life) and InsuranceLSTM premium predictions.
+                    Spoilage risk history and legacy premium records; no validated claim probability or new insurance quote.
                   </p>
                 </div>
                 <span className="text-xs font-mono text-slate-500">{lstmLogs.length} records</span>
@@ -1258,7 +1236,7 @@ export default function OwnerDashboard() {
                           {row.bad_env_rsl_hours ?? '—'} hrs
                         </td>
                         <td className="font-mono font-semibold tabular-nums">
-                          ₹{Number(row.predicted_insurance_price ?? row.truck_current_price ?? 450).toFixed(2)}/mo
+                          {row.predicted_insurance_price != null ? `₹${Number(row.predicted_insurance_price).toFixed(2)}/mo INR (legacy)` : 'No validated quote'}
                         </td>
                       </tr>
                     ))}

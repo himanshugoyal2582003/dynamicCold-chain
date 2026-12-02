@@ -24,6 +24,9 @@ from simulator import fleet_manager, resolve_product_profile
 from lstm_engine import lstm_engine
 from telemetry_outbox import TelemetryOutbox, QueueFull
 from prediction_uncertainty import assess_sensor_data_quality, estimate_prediction_uncertainty
+from insurance_features import snapshot_from_legacy_inputs
+from insurance_model import StructuredInsuranceRiskModel
+from insurance_pricing import illustrative_tier, price_from_validated_expected_loss
 
 
 def attach_shelf_life_uncertainty(
@@ -66,6 +69,7 @@ def attach_shelf_life_uncertainty(
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("coldchain-aiml")
+insurance_risk_model = StructuredInsuranceRiskModel()
 
 app = FastAPI(
     title="Cold-Chain AI/ML & Telemetry Service",
@@ -541,16 +545,122 @@ def process_telemetry(req: RawIoTTelemetry, identifier: str | None = None, recor
 # thermal excursions, door sensor anomalies, and incident records.
 @app.post("/api/predict/insurance", response_model=InsurancePricingResponse)
 def predict_insurance_pricing(req: InsurancePricingRequest):
+    prediction_time = datetime.now(timezone.utc)
+    prediction_timestamp = prediction_time.isoformat()
+    try:
+        snapshot_time = datetime.fromisoformat((req.snapshot_at or prediction_timestamp).replace("Z", "+00:00"))
+        if snapshot_time.tzinfo is None or snapshot_time.utcoffset() is None:
+            raise ValueError("snapshot_at must include timezone")
+        snapshot_time = snapshot_time.astimezone(timezone.utc)
+        if (snapshot_time - prediction_time).total_seconds() > 5:
+            raise ValueError("snapshot_at cannot be in the future")
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Invalid point-in-time insurance snapshot timestamp")
     result = lstm_engine.predict_insurance(
         truck_id=req.truck_id,
-        base_price=req.base_price or 450.0,
-        trip_count=req.trip_count or 12,
-        incident_count=req.incident_count or 0,
-        temp_excursion_count=req.temp_excursion_count or 0,
-        avg_temp_deviation=req.avg_temp_deviation or 0.2,
-        door_open_incidents=req.door_open_incidents or 0,
-        months_in_service=req.months_in_service or 6,
+        base_price=req.base_price if req.base_price is not None else 450.0,
+        trip_count=req.trip_count if req.trip_count is not None else 12,
+        incident_count=req.incident_count if req.incident_count is not None else 0,
+        temp_excursion_count=req.temp_excursion_count if req.temp_excursion_count is not None else 0,
+        avg_temp_deviation=req.avg_temp_deviation if req.avg_temp_deviation is not None else 0.2,
+        door_open_incidents=req.door_open_incidents if req.door_open_incidents is not None else 0,
+        months_in_service=req.months_in_service if req.months_in_service is not None else 6,
     )
+    supplied = req.model_fields_set
+    snapshot = snapshot_from_legacy_inputs(
+        temperature_excursion_count=req.temp_excursion_count if "temp_excursion_count" in supplied else None,
+        average_temperature_deviation_c=req.avg_temp_deviation if "avg_temp_deviation" in supplied else None,
+        maximum_temperature_deviation_c=req.maximum_temperature_deviation_c,
+        door_open_event_count=req.door_open_incidents if "door_open_incidents" in supplied else None,
+        prior_operational_incident_count=req.incident_count if "incident_count" in supplied else None,
+        prior_completed_trip_count=req.trip_count if "trip_count" in supplied else None,
+        vehicle_age_months=req.months_in_service if "months_in_service" in supplied else None,
+        sensor_observation_count=req.sensor_observation_count,
+        sensor_missing_rate=req.sensor_missing_rate,
+        sensor_stale_rate=req.sensor_stale_rate,
+        route_risk_score=req.route_risk_score,
+        shipment_value=req.shipment_value,
+        estimated_transit_hours=req.estimated_transit_hours,
+        maintenance_score=req.maintenance_score,
+    )
+    structured = insurance_risk_model.predict(snapshot)
+    baseline_explanation = result.get("explanation") or {}
+    explanation = baseline_explanation
+    if structured["status"] == "available":
+        structured_explanation = insurance_risk_model.explain(
+            snapshot, lstm_engine.explainability, structured["calibrated_claim_probability"]
+        )
+        if structured_explanation is not None:
+            explanation = structured_explanation
+    pricing_status = "disabled_unvalidated"
+    premium_multiplier = None
+    estimated_premium = None
+    warnings = ["No validated real-claims model and actuarial pricing basis is installed; this is not an insurance quote."]
+
+    if structured["status"] == "available":
+        metadata = insurance_risk_model.metadata or {}
+        loss_pricing = price_from_validated_expected_loss(
+            calibrated_claim_probability=structured["calibrated_claim_probability"],
+            conditional_claim_severity=metadata.get("validated_conditional_claim_severity"),
+            insured_value=snapshot.get("shipment_value"),
+            base_premium=req.base_price,
+            baseline_expected_loss_rate=metadata.get("validated_baseline_expected_loss_rate"),
+            model_validated=(metadata.get("validated_for_pricing") is True
+                             and os.getenv("INSURANCE_ENABLE_VALIDATED_PRICING", "false").strip().lower() == "true"),
+            calibration_valid=metadata.get("calibration_status") == "approved",
+            severity_validated=metadata.get("severity_validated") is True,
+        )
+        if loss_pricing["status"] == "validated_expected_loss":
+            pricing_status = loss_pricing["status"]
+            premium_multiplier = loss_pricing["premium_multiplier"]
+            estimated_premium = loss_pricing["estimated_premium"]
+            result["current_price"] = estimated_premium
+            result["price_change_pct"] = round((premium_multiplier - 1) * 100, 2)
+            result["adjustment_amount"] = round(estimated_premium - result["base_price"], 2)
+            warnings = []
+        else:
+            warnings.append("Claim probability is available, but validated severity and baseline loss assumptions are required for pricing.")
+
+    if os.getenv("INSURANCE_PRICING_MODE", "disabled").strip().lower() == "demo":
+        demo = illustrative_tier(result["risk_score"])
+        result["current_price"] = result["base_price"]
+        result["price_change_pct"] = 0.0
+        result["adjustment_amount"] = 0.0
+        estimated_premium = None
+        premium_multiplier = demo["premium_multiplier"]
+        result["risk_tier"] = f"{demo['risk_level'].upper()} (illustrative demo)"
+        pricing_status = "illustrative_demo"
+        warnings = ["Demo pricing: illustrative multiplier only, not an insurance quote. No premium amount is calculated or persisted."]
+
+    explanation = result.get("explanation") or {}
+    result.update({
+        "calibrated_claim_probability": structured["calibrated_claim_probability"],
+        "uncalibrated_claim_score": structured["uncalibrated_claim_score"],
+        "risk_level": result["risk_tier"],
+        "premium_multiplier": premium_multiplier,
+        "estimated_premium": estimated_premium,
+        "currency": req.currency or "INR",
+        "pricing_status": pricing_status,
+        "model_info": {
+            "risk_score_model": result["model_type"],
+            "structured_model": structured["model_type"],
+            "structured_model_status": structured["status"],
+            "model_version": structured["model_version"],
+            "training_timestamp": (insurance_risk_model.metadata or {}).get("training_timestamp"),
+            "calibration_status": "approved" if structured["status"] == "available" else "unavailable",
+            "factors_explained_output": "calibrated_claim_probability" if structured["status"] == "available" else "insurance_risk_score",
+            "feature_missing_rate": structured["missing_feature_rate"],
+            "feature_missing_rates": structured["missing_feature_rates"],
+            "pricing_status": pricing_status,
+            "monitoring": insurance_risk_model.monitoring(),
+            "snapshot_at": snapshot_time.isoformat(),
+            "model_load_error": structured["error"],
+        },
+        "explanation": explanation,
+        "top_risk_factors": (explanation.get("top_factors") or [])[:5],
+        "warnings": warnings,
+        "prediction_timestamp": prediction_timestamp,
+    })
     return InsurancePricingResponse(**result)
 
 

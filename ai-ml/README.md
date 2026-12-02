@@ -2,6 +2,8 @@
 
 FastAPI inference service running **SpoilageLSTM** (`artifacts/spoilage_lstm.pt`) and **InsuranceLSTM** (`artifacts/insurance_lstm.pt`), plus live telemetry enrichment and route simulation.
 
+Insurance claims modeling, calibration, pricing gates, and required real-data schema are documented in [INSURANCE_RISK_MODEL.md](INSURANCE_RISK_MODEL.md). This repository has no genuine claims labels, so structured claim inference and production pricing are disabled.
+
 ---
 
 ## Local Setup
@@ -23,7 +25,7 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ### Key Endpoints
 - `GET /health` — Service & LSTM model status
 - `POST /api/iot/process` — Evaluates `SpoilageLSTM` and forwards to backend `/api/iot/ingest`
-- `POST /api/predict/insurance` — Calculates dynamic monthly insurance premium (`₹/mo`)
+- `POST /api/predict/insurance` — Returns baseline risk, optional validated claim probability, and pricing status; production pricing is disabled without genuine claims and validated severity assumptions
 - `GET /api/trucks/{plate}/telemetry` — Simulated truck telemetry enriched with `SpoilageLSTM`
 
 ---

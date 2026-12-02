@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import main as aiml_main
 from lstm_engine import lstm_engine
@@ -70,6 +71,12 @@ class TestColdChainAIML(unittest.TestCase):
         self.assertEqual(ins.explanation["status"], "available")
         self.assertAlmostEqual(ins.explanation["prediction_score"], ins.risk_score)
         self.assertEqual(ins.explanation["explained_output"], "insurance_risk_score")
+        self.assertEqual(ins.pricing_status, "disabled_unvalidated")
+        self.assertIsNone(ins.premium_multiplier)
+        self.assertIsNone(ins.calibrated_claim_probability)
+        self.assertIsNone(ins.estimated_premium)
+        self.assertEqual(ins.current_price, ins.base_price)
+        self.assertTrue(ins.warnings)
         if ins.explanation["top_factors"]:
             self.assertEqual(
                 all("shap_value" in item for item in ins.explanation["top_factors"]),
@@ -78,6 +85,22 @@ class TestColdChainAIML(unittest.TestCase):
         self.assertEqual(sp["shelf_life_model_type"], "Physics-Q10-MissingShipmentId")
         self.assertIsNone(sp["ml_residual_hours"])
         self.assertTrue(sp["data_gap"])
+
+    def test_insurance_demo_mode_is_explicit_and_never_calculates_quote(self):
+        req = InsurancePricingRequest(truck_id="demo-test", base_price=500.0, trip_count=3)
+        with patch.dict("os.environ", {"INSURANCE_PRICING_MODE": "demo"}, clear=False):
+            result = aiml_main.predict_insurance_pricing(req)
+        self.assertEqual(result.pricing_status, "illustrative_demo")
+        self.assertIsNotNone(result.premium_multiplier)
+        self.assertIsNone(result.estimated_premium)
+        self.assertEqual(result.current_price, result.base_price)
+        self.assertIn("not an insurance quote", result.warnings[0])
+
+    def test_insurance_snapshot_requires_timezone_aware_timestamp(self):
+        req = InsurancePricingRequest(truck_id="bad-snapshot", snapshot_at="2025-01-01T00:00:00")
+        with self.assertRaises(aiml_main.HTTPException) as error:
+            aiml_main.predict_insurance_pricing(req)
+        self.assertEqual(error.exception.status_code, 422)
 
     def test_physics_only_prediction_and_response_compatibility(self):
         payload = RawIoTTelemetry(

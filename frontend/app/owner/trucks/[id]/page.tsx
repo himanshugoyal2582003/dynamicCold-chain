@@ -55,6 +55,7 @@ export default function TruckDetail() {
 
   // AI Insurance Recalculation
   const [recalculatingInsurance, setRecalculatingInsurance] = useState(false);
+  const [insuranceReview, setInsuranceReview] = useState<any>(null);
   const [aiSummary, setAiSummary] = useState('');
   const [loadingAiSummary, setLoadingAiSummary] = useState(false);
 
@@ -261,9 +262,10 @@ export default function TruckDetail() {
         method: 'POST',
       });
       const ins = res.insurance || res;
-      const price = ins.current_price ?? ins.new_monthly_premium ?? 450;
-      const pct = ins.price_change_pct !== undefined ? ins.price_change_pct : (ins.change_percentage || 0);
-      setSuccess(`AI Insurance recalculated: ₹${price}/mo (${pct >= 0 ? '+' : ''}${pct}% based on telemetry compliance).`);
+      setInsuranceReview(ins);
+      setSuccess(ins.pricing_status === 'validated_expected_loss'
+        ? `Validated expected-loss estimate: ${ins.currency || 'INR'} ${ins.estimated_premium}.`
+        : `Risk review completed; no insurance quote was produced (${ins.pricing_status || 'pricing status unavailable'}).`);
       fetchAll();
     } catch (e: any) {
       setError(e.message);
@@ -289,10 +291,8 @@ export default function TruckDetail() {
     );
   };
 
-  const premium = truck?.current_insurance_price || truck?.monthly_insurance_premium || 450;
-  const basePrice = truck?.base_insurance_price || 450;
-  const premiumDiff = premium - basePrice;
-  const isDiscount = premiumDiff < 0;
+  const premium = truck?.current_insurance_price ?? truck?.monthly_insurance_premium;
+  const basePrice = truck?.base_insurance_price;
   const configuredTarget = Number(truck?.target_temp_c);
   const telemetryDeviation = iotTelemetry && Number.isFinite(configuredTarget)
     ? Math.abs(Number(iotTelemetry.temperature) - configuredTarget)
@@ -320,7 +320,6 @@ export default function TruckDetail() {
     ? Date.now() - Date.parse(iotTelemetry.received_at || iotTelemetry.timestamp)
     : Number.POSITIVE_INFINITY;
   const telemetryFresh = telemetryAgeMs >= 0 && telemetryAgeMs < 30000;
-  const isSurcharge = premiumDiff > 0;
 
   return (
     <DashboardLayout navItems={NAV} title={truck ? `Asset Details — ${truck.plate_number}` : 'Loading…'} roleLabel="Fleet Owner">
@@ -450,28 +449,20 @@ export default function TruckDetail() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="text-lg">🛡️</span>
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-amber-400">AI Insurance Pricing</h2>
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-amber-400">Insurance Risk Review</h2>
                 </div>
-                <span className={`max-w-full whitespace-normal text-xs px-2 py-0.5 rounded font-bold uppercase ${
-                  isDiscount ? 'bg-emerald-950/60 text-emerald-400 border border-emerald-500/40'
-                  : isSurcharge ? 'bg-red-950/60 text-red-400 border border-red-500/40'
-                  : 'bg-slate-800 text-slate-300'
-                }`}>
-                  {isDiscount ? 'Safe Driver Discount' : isSurcharge ? 'High Risk Surcharge' : 'Standard Baseline'}
-                </span>
+                <span className="max-w-full whitespace-normal rounded border border-amber-500/40 bg-amber-950/50 px-2 py-0.5 text-xs font-bold uppercase text-amber-300">Legacy stored value</span>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-black/40 p-3">
                 <div>
-                  <span className="text-xs text-gray-400 block">Monthly Premium</span>
-                  <span className="text-3xl font-extrabold text-white tabular-nums">₹{premium}</span>
-                  <span className="text-xs text-gray-500"> / month</span>
+                  <span className="text-xs text-gray-400 block">Stored premium (not a new quote)</span>
+                  <span className="text-3xl font-extrabold text-white tabular-nums">{premium != null ? `₹${premium}` : 'Unavailable'}</span>
+                  {premium != null && <span className="text-xs text-gray-500"> / month (INR)</span>}
                 </div>
                 <div className="text-right">
-                  <span className="text-xs text-gray-400 block">Baseline: ₹{basePrice}/mo</span>
-                  <span className={`text-sm font-bold tabular-nums ${isDiscount ? 'text-emerald-400' : isSurcharge ? 'text-red-400' : 'text-gray-400'}`}>
-                    {isDiscount ? `-₹${Math.abs(premiumDiff)}/mo` : isSurcharge ? `+₹${premiumDiff}/mo` : 'No adjustment'}
-                  </span>
+                  <span className="text-xs text-gray-400 block">Configured base: {basePrice != null ? `₹${basePrice}/mo INR` : 'Unavailable'}</span>
+                  <span className="text-sm font-bold text-amber-300">No validated adjustment</span>
                 </div>
               </div>
 
@@ -480,8 +471,8 @@ export default function TruckDetail() {
                   <span className="text-gray-400">Risk Score:</span>
                   <span className="font-mono font-semibold text-amber-300">
                     {truck.insurance_risk_score !== null && truck.insurance_risk_score !== undefined
-                      ? Number(truck.insurance_risk_score).toFixed(1) + ' / 100'
-                      : '15.0 / 100'}
+                      ? Number(truck.insurance_risk_score).toFixed(1) + ' / 100 (stored baseline score)'
+                      : 'Unavailable'}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -492,9 +483,20 @@ export default function TruckDetail() {
                 </div>
                 <div className="break-words rounded border border-slate-800 bg-slate-950/60 p-2 text-[11px] text-gray-300">
                   <span className="text-amber-400 font-semibold">AI Assessment: </span>
-                  {truck.insurance_pricing_notes || 'Stable telemetry with compliant temperatures. Continued optimal cold-chain performance will lower monthly premium gradually.'}
+                  {truck.insurance_pricing_notes || 'Legacy stored premium information is not a new insurance quote. Pricing remains disabled until real claims and approved actuarial assumptions are validated.'}
                 </div>
               </div>
+
+              {insuranceReview && <div className="space-y-1 rounded border border-amber-500/30 bg-amber-950/30 p-3 text-xs text-gray-200">
+                <p className="font-semibold text-amber-300">Pricing status: {insuranceReview.pricing_status || 'unavailable'}</p>
+                <p>Baseline risk score: {insuranceReview.risk_score ?? 'Unavailable'} / 100 · calibrated claim probability: {insuranceReview.calibrated_claim_probability != null ? `${(insuranceReview.calibrated_claim_probability * 100).toFixed(1)}%` : 'Unavailable'}</p>
+                <p>Multiplier: {insuranceReview.premium_multiplier ?? 'Unavailable'} · estimated premium: {insuranceReview.estimated_premium != null ? `${insuranceReview.currency || 'INR'} ${insuranceReview.estimated_premium}` : 'Unavailable'}</p>
+                <p>Model: {insuranceReview.model_info?.structured_model_status || 'unavailable'} · calibration: {insuranceReview.model_info?.calibration_status || 'unavailable'}</p>
+                <p>Contributors to {insuranceReview.model_info?.factors_explained_output || 'the baseline insurance risk score'}:</p>
+                {(insuranceReview.top_risk_factors || []).slice(0, 5).map((factor: any, index: number) => <p key={index}>{factor.label || factor.feature}: {factor.impact} ({factor.attribution_value})</p>)}
+                {(insuranceReview.warnings || []).map((warning: string, index: number) => <p key={index} className="font-medium text-amber-200">{warning}</p>)}
+                <p>Feature influence is not proof of causation. Risk scores and demo multipliers are not an insurance offer.</p>
+              </div>}
 
               <button
                 onClick={handleRecalculateInsurance}
@@ -502,7 +504,7 @@ export default function TruckDetail() {
                 className="btn-gold w-full text-xs py-2 flex items-center justify-center gap-1.5"
               >
                 <span>⚡</span>
-                <span>{recalculatingInsurance ? 'Analyzing 15-Min Logs…' : 'Recalculate AI Insurance'}</span>
+                <span>{recalculatingInsurance ? 'Analyzing 15-Min Logs…' : 'Review Insurance Risk'}</span>
               </button>
             </div>
 

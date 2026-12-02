@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useAuth, apiFetch } from '@/lib/auth';
 import { useRouter } from 'next/navigation';
 import DashboardLayout from '@/components/layout/DashboardLayout';
@@ -32,6 +32,7 @@ export default function AdminInsurancePage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [recalcId, setRecalcId] = useState<string | null>(null);
+  const [reviews, setReviews] = useState<Record<string, any>>({});
 
   // Edit base price modal
   const [editingTruck, setEditingTruck] = useState<any>(null);
@@ -79,7 +80,7 @@ export default function AdminInsurancePage() {
         body: JSON.stringify({ base_insurance_price: val }),
       });
       await apiFetch(`/api/iot/insurance/${editingTruck.id}/recalculate`, { method: 'POST' });
-      setSuccess(`Updated real base price for ${editingTruck.plate_number} to ₹${val.toFixed(2)}/mo and recalculated LSTM insurance.`);
+      setSuccess(`Configured base price for ${editingTruck.plate_number}; review the pricing status before treating it as a quote.`);
       setEditingTruck(null);
       await fetchAll();
     } catch (e: any) {
@@ -95,7 +96,10 @@ export default function AdminInsurancePage() {
     try {
       const res = await apiFetch(`/api/iot/insurance/${truckId}/recalculate`, { method: 'POST' });
       const ins = res.insurance || res;
-      setSuccess(`LSTM Insurance updated for ${plate}: ₹${ins.current_price}/mo (${ins.risk_tier})`);
+      setReviews((current) => ({ ...current, [truckId]: ins }));
+      setSuccess(ins.pricing_status === 'validated_expected_loss'
+        ? `Validated expected-loss estimate updated for ${plate}: ${ins.currency || 'INR'} ${ins.estimated_premium}.`
+        : `Risk review completed for ${plate}; no insurance quote was produced (${ins.pricing_status || 'pricing status unavailable'}).`);
       await fetchAll();
     } catch (e: any) {
       setError(e.message);
@@ -106,12 +110,10 @@ export default function AdminInsurancePage() {
 
   if (loading || !user) return null;
 
-  const avgBase = trucks.length
-    ? (trucks.reduce((s, t) => s + (Number(t.base_insurance_price) || 450), 0) / trucks.length).toFixed(2)
-    : '450.00';
-  const avgPred = trucks.length
-    ? (trucks.reduce((s, t) => s + (Number(t.current_insurance_price) || 450), 0) / trucks.length).toFixed(2)
-    : '450.00';
+  const baseValues = trucks.filter((t) => t.base_insurance_price != null).map((t) => Number(t.base_insurance_price)).filter(Number.isFinite);
+  const storedValues = trucks.filter((t) => t.current_insurance_price != null).map((t) => Number(t.current_insurance_price)).filter(Number.isFinite);
+  const avgBase = baseValues.length ? (baseValues.reduce((sum, value) => sum + value, 0) / baseValues.length).toFixed(2) : 'Unavailable';
+  const avgPred = storedValues.length ? (storedValues.reduce((sum, value) => sum + value, 0) / storedValues.length).toFixed(2) : 'Unavailable';
 
   const companiesMap = new Map<string, any[]>();
   for (const t of trucks) {
@@ -156,15 +158,18 @@ export default function AdminInsurancePage() {
   }
 
   return (
-    <DashboardLayout navItems={NAV} title="LSTM Insurance & Spoilage Pipeline" roleLabel="Administrator">
+    <DashboardLayout navItems={NAV} title="Insurance Risk Review" roleLabel="Administrator">
       <div className="space-y-6">
         {error && <ErrorAlert message={error} />}
         {success && <SuccessAlert message={success} />}
+        <div className="rounded border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          No genuine claims labels or actuarially approved loss assumptions are configured. Existing stored premium values are legacy records, not new model quotes; recalculation does not change them. Any demo multiplier is illustrative only.
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-sm font-medium" style={{ color: 'var(--color-ink)' }}>
-              Dual-LSTM Fleet Underwriting & 1-Minute Neon DB Telemetry Ledger
+              Baseline risk scores, structured-model status, and legacy premium records
             </p>
             <p className="text-xs" style={{ color: 'var(--color-slate)' }}>
               Set real truck base prices, inspect SpoilageLSTM (good vs. bad environment) predictions, and print PDF reports.
@@ -186,12 +191,12 @@ export default function AdminInsurancePage() {
             <p className="text-xs uppercase tracking-wide mt-1" style={{ color: 'var(--color-slate)' }}>Active Trucks</p>
           </div>
           <div className="card p-4">
-            <p className="text-2xl font-bold tabular-nums">₹{avgBase}</p>
-            <p className="text-xs uppercase tracking-wide mt-1" style={{ color: 'var(--color-slate)' }}>Avg Admin Base Price</p>
+            <p className="text-2xl font-bold tabular-nums">{avgBase !== 'Unavailable' ? `₹${avgBase} INR` : avgBase}</p>
+            <p className="text-xs uppercase tracking-wide mt-1" style={{ color: 'var(--color-slate)' }}>Avg Configured Base</p>
           </div>
           <div className="card p-4">
-            <p className="text-2xl font-bold tabular-nums" style={{ color: 'var(--color-gold)' }}>₹{avgPred}</p>
-            <p className="text-xs uppercase tracking-wide mt-1" style={{ color: 'var(--color-slate)' }}>Avg LSTM Predicted Price</p>
+              <p className="text-2xl font-bold tabular-nums" style={{ color: 'var(--color-gold)' }}>{avgPred !== 'Unavailable' ? `₹${avgPred} INR` : avgPred}</p>
+            <p className="text-xs uppercase tracking-wide mt-1" style={{ color: 'var(--color-slate)' }}>Avg Stored Premium (Legacy)</p>
           </div>
           <div className="card p-4">
             <p className="text-2xl font-bold tabular-nums">{logs.length}</p>
@@ -228,7 +233,7 @@ export default function AdminInsurancePage() {
         {/* Truck Base & LSTM Predicted Insurance Table */}
         <div className="card p-0 overflow-x-auto">
           <div className="px-6 py-4 border-b" style={{ borderColor: 'var(--color-hairline)' }}>
-            <h2 className="text-sm font-semibold">Truck Insurance Pricing (Admin Real Price vs. InsuranceLSTM Prediction)</h2>
+            <h2 className="text-sm font-semibold">Stored Premium Records and Baseline Risk Scores</h2>
           </div>
           {fetching ? <Spinner /> : trucks.length === 0 ? (
             <EmptyState message="No active trucks found." icon="🛡️" />
@@ -239,29 +244,24 @@ export default function AdminInsurancePage() {
                   <th>Plate</th>
                   <th>Owner / Company</th>
                   <th>Admin Base Price</th>
-                  <th>LSTM Predicted Price</th>
+                  <th>Legacy Stored Premium</th>
                   <th>Risk Score</th>
-                  <th>Status</th>
+                  <th>Legacy Status</th>
                   <th className="no-print">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {trucks.map((t) => {
-                  const base = Number(t.base_insurance_price) || 450;
-                  const curr = Number(t.current_insurance_price) || 450;
-                  const diff = curr - base;
+                  const base = t.base_insurance_price == null ? Number.NaN : Number(t.base_insurance_price);
+                  const curr = t.current_insurance_price == null ? Number.NaN : Number(t.current_insurance_price);
                   return (
+                    <Fragment key={t.id}>
                     <tr key={t.id}>
                       <td className="font-mono font-semibold">{t.plate_number}</td>
                       <td>{t.owner_name || '—'}</td>
-                      <td className="font-mono tabular-nums">₹{base.toFixed(2)}/mo</td>
-                      <td className="font-mono font-semibold tabular-nums">
-                        ₹{curr.toFixed(2)}/mo{' '}
-                        <span className="text-xs" style={{ color: diff > 0 ? 'var(--status-issue)' : diff < 0 ? 'var(--status-available)' : 'var(--color-slate)' }}>
-                          ({diff >= 0 ? '+' : ''}{diff.toFixed(2)})
-                        </span>
-                      </td>
-                      <td className="font-mono tabular-nums">{Number(t.insurance_risk_score || 15).toFixed(1)} / 100</td>
+                      <td className="font-mono tabular-nums">{Number.isFinite(base) ? `₹${base.toFixed(2)}/mo INR` : 'Unavailable'}</td>
+                      <td className="font-mono font-semibold tabular-nums">{Number.isFinite(curr) ? `₹${curr.toFixed(2)}/mo INR` : 'Unavailable'}</td>
+                      <td className="font-mono tabular-nums">{t.insurance_risk_score != null ? `${Number(t.insurance_risk_score).toFixed(1)} / 100` : 'Unavailable'}</td>
                       <td>
                         <span className="text-xs font-semibold uppercase px-2 py-0.5 rounded" style={{ background: 'var(--color-ivory)' }}>
                           {t.insurance_status || 'standard'}
@@ -273,7 +273,7 @@ export default function AdminInsurancePage() {
                             className="btn-ghost text-xs"
                             onClick={() => {
                               setEditingTruck(t);
-                              setBasePriceInput(String(base));
+                              setBasePriceInput(String(Number.isFinite(base) ? base : 450));
                             }}
                           >
                             Set Base Price
@@ -283,7 +283,7 @@ export default function AdminInsurancePage() {
                             disabled={recalcId === t.id}
                             onClick={() => handleRecalculate(t.id, t.plate_number)}
                           >
-                            {recalcId === t.id ? 'Running…' : 'Run LSTM'}
+                            {recalcId === t.id ? 'Running…' : 'Review Risk'}
                           </button>
                           <button
                             className="btn-ghost text-xs whitespace-nowrap"
@@ -294,6 +294,19 @@ export default function AdminInsurancePage() {
                         </div>
                       </td>
                     </tr>
+                    {reviews[t.id] && <tr key={`${t.id}-review`}>
+                      <td colSpan={7} className="bg-amber-50 text-xs text-amber-950">
+                        <div className="space-y-1 p-3">
+                          <p className="font-semibold">Pricing: {reviews[t.id].pricing_status || 'unavailable'} · Baseline score: {reviews[t.id].risk_score ?? 'Unavailable'} / 100 · calibrated claim probability: {reviews[t.id].calibrated_claim_probability != null ? `${(reviews[t.id].calibrated_claim_probability * 100).toFixed(1)}%` : 'Unavailable'}</p>
+                          <p>Multiplier: {reviews[t.id].premium_multiplier ?? 'Unavailable'} · estimated premium: {reviews[t.id].estimated_premium != null ? `${reviews[t.id].currency || 'INR'} ${reviews[t.id].estimated_premium}` : 'Unavailable'} · model: {reviews[t.id].model_info?.structured_model_status || 'unavailable'} · calibration: {reviews[t.id].model_info?.calibration_status || 'unavailable'}</p>
+                          <p>Contributors to {reviews[t.id].model_info?.factors_explained_output || 'the baseline risk score'}:</p>
+                          {(reviews[t.id].top_risk_factors || []).slice(0, 5).map((factor: any, index: number) => <span key={index} className="mr-3">{factor.label || factor.feature}: {factor.impact}</span>)}
+                          {(reviews[t.id].warnings || []).map((warning: string, index: number) => <p key={index} className="font-medium">{warning}</p>)}
+                          <p>Feature contributions describe model influence, not causation. Stored premiums are not new quotes.</p>
+                        </div>
+                      </td>
+                    </tr>}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -320,7 +333,7 @@ export default function AdminInsurancePage() {
                   <th>Spoilage Risk</th>
                   <th>Good Env RSL</th>
                   <th>Bad Env RSL</th>
-                  <th>LSTM Insurance</th>
+                  <th>Legacy Premium Record</th>
                   <th>Model</th>
                 </tr>
               </thead>
@@ -342,7 +355,7 @@ export default function AdminInsurancePage() {
                       {row.bad_env_rsl_hours ?? '—'} hrs
                     </td>
                     <td className="font-mono font-semibold tabular-nums">
-                      ₹{Number(row.predicted_insurance_price ?? row.truck_current_price ?? 450).toFixed(2)}/mo
+                      {row.predicted_insurance_price != null ? `₹${Number(row.predicted_insurance_price).toFixed(2)}/mo INR (legacy)` : 'No validated quote'}
                     </td>
                     <td className="font-mono text-[11px]">{row.model_type || 'PyTorch-LSTM'}</td>
                   </tr>
@@ -372,7 +385,7 @@ export default function AdminInsurancePage() {
             </div>
             <div className="flex gap-3 pt-2">
               <button type="submit" className="btn-primary flex-1" disabled={savingPrice}>
-                {savingPrice ? 'Saving…' : 'Save & Recalculate LSTM'}
+                {savingPrice ? 'Saving…' : 'Save Base Configuration'}
               </button>
               <button type="button" className="btn-ghost flex-1" onClick={() => setEditingTruck(null)}>
                 Cancel

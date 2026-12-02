@@ -141,6 +141,16 @@ class InsurancePricingRequest(BaseModel):
     avg_temp_deviation: Optional[float] = 0.2
     door_open_incidents: Optional[int] = 0
     months_in_service: Optional[int] = 6
+    currency: Optional[str] = "INR"
+    snapshot_at: Optional[str] = None
+    sensor_observation_count: Optional[int] = None
+    maximum_temperature_deviation_c: Optional[float] = None
+    sensor_missing_rate: Optional[float] = None
+    sensor_stale_rate: Optional[float] = None
+    route_risk_score: Optional[float] = None
+    shipment_value: Optional[float] = None
+    estimated_transit_hours: Optional[float] = None
+    maintenance_score: Optional[float] = None
 
 class InsurancePricingResponse(BaseModel):
     truck_id: str
@@ -154,5 +164,16 @@ class InsurancePricingResponse(BaseModel):
     pricing_factors: List[Dict[str, str]]
     model_type: Optional[str] = "PyTorch-InsuranceLSTM"
     explanation: Optional[Dict] = None
+    calibrated_claim_probability: Optional[float] = None
+    uncalibrated_claim_score: Optional[float] = None
+    risk_level: Optional[str] = None
+    premium_multiplier: Optional[float] = None
+    estimated_premium: Optional[float] = None
+    currency: Optional[str] = None
+    pricing_status: Optional[str] = None
+    model_info: Optional[Dict] = None
+    top_risk_factors: Optional[List[Dict]] = None
+    warnings: Optional[List[str]] = None
+    prediction_timestamp: Optional[str] = None
 
 
