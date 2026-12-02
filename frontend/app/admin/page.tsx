@@ -24,6 +24,7 @@ const NAV = [
   { href: '/admin/owners', label: 'Owners' },
   { href: '/admin/trucks', label: 'Trucks' },
   { href: '/admin/insurance', label: 'LSTM Insurance' },
+  { href: '/admin/mlops', label: 'ML Monitoring' },
   { href: '/admin/users', label: 'Drivers' },
   { href: '/admin/activity', label: 'Activity Log' },
 ];
@@ -34,6 +35,7 @@ const QUICK_LINKS = [
   { href: '/admin/owners', label: 'Owners', desc: 'Fleet operator accounts', Icon: Building2 },
   { href: '/admin/trucks', label: 'Trucks', desc: 'Vehicles & IoT sensors', Icon: Truck },
   { href: '/admin/insurance', label: 'LSTM Insurance', desc: 'Dynamic risk pricing', Icon: Shield },
+  { href: '/admin/mlops', label: 'ML Monitoring', desc: 'Model versions, labels & telemetry health', Icon: ClipboardList },
   { href: '/admin/users', label: 'Drivers', desc: 'Driver assignments', Icon: User },
   { href: '/admin/activity', label: 'Activity Log', desc: 'Audit trail & events', Icon: ClipboardList },
 ];

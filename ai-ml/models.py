@@ -116,6 +116,7 @@ class ProcessedIoTTelemetry(BaseModel):
     bad_env_rsl_hours: Optional[float] = None
     environment_condition: Optional[str] = None
     model_type: Optional[str] = "PyTorch-SpoilageLSTM"
+    model_version: Optional[str] = None
     physics_remaining_hours: Optional[float] = None
     equivalent_age_hours: Optional[float] = None
     ml_residual_hours: Optional[float] = None

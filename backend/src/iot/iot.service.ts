@@ -51,6 +51,7 @@ export interface EnrichedIoTTelemetry {
   bad_env_rsl_hours?: number | null;
   environment_condition?: string | null;
   model_type?: string | null;
+  model_version?: string | null;
   timestamp: string;
 }
 
@@ -523,6 +524,47 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
           ${p.model_type ?? 'PyTorch-SpoilageLSTM'},
           ${p.route_recommendation}
         );
+      `;
+
+      const modelName = p.model_type || 'unknown-spoilage-model';
+      const modelVersion = p.model_version || modelName;
+      const checksum = /^[a-f0-9]{64}$/i.test(modelVersion) ? modelVersion : null;
+      await sql`
+        INSERT INTO mlops_model_versions (
+          model_name, version, model_type, artifact_sha256, status
+        ) VALUES (
+          'spoilage-risk', ${modelVersion}, ${modelName}, ${checksum}, 'observed'
+        ) ON CONFLICT (model_name, version) DO NOTHING;
+      `;
+      await sql`
+        INSERT INTO mlops_predictions (
+          model_name, model_version, prediction_type, entity_type, entity_id,
+          product_category, predicted_value, prediction_timestamp, features,
+          data_quality, source
+        ) VALUES (
+          'spoilage-risk', ${modelVersion}, 'spoilage_risk', 'truck', ${truckId}::uuid,
+          ${p.product_type}, ${p.spoilage_risk}, ${p.prediction_timestamp || p.timestamp},
+          ${JSON.stringify({ temperature_c: p.temperature, target_temperature_c: p.target_temp,
+            humidity_pct: p.humidity, door_open: p.door_open })}::jsonb,
+          ${JSON.stringify(p.data_quality || { data_gap: Boolean(p.data_gap) })}::jsonb,
+          ${p.source || 'sensor'}
+        ) ON CONFLICT DO NOTHING;
+      `;
+      await sql`
+        INSERT INTO mlops_predictions (
+          model_name, model_version, prediction_type, entity_type, entity_id,
+          product_category, predicted_value, prediction_timestamp, features,
+          data_quality, source
+        ) VALUES (
+          'remaining-shelf-life', ${p.shelf_life_model_type || 'unknown-shelf-life-model'},
+          'remaining_shelf_life', 'truck', ${truckId}::uuid, ${p.product_type},
+          ${p.shelf_life_remaining_hours}, ${p.prediction_timestamp || p.timestamp},
+          ${JSON.stringify({ temperature_c: p.temperature, target_temperature_c: p.target_temp,
+            humidity_pct: p.humidity, door_open: p.door_open,
+            equivalent_age_hours: p.equivalent_age_hours ?? null })}::jsonb,
+          ${JSON.stringify(p.data_quality || { data_gap: Boolean(p.data_gap) })}::jsonb,
+          ${p.source || 'sensor'}
+        ) ON CONFLICT DO NOTHING;
       `;
     } catch (e: any) {
       this.logger.warn(`[DB] Telemetry snapshot INSERT failed: ${e.message}`);

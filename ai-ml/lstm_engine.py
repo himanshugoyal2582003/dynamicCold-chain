@@ -7,6 +7,7 @@ PyTorch LSTM Inference Engine for ColdChain:
 """
 
 import os
+import hashlib
 from collections import deque
 from typing import Dict, List, Optional
 import numpy as np
@@ -36,6 +37,8 @@ class ColdChainLSTMEngine:
         self.explainability = ExplainabilityService(shap_samples=shap_samples)
         self.spoilage_loaded = False
         self.insurance_loaded = False
+        self.spoilage_version = "kinetic-fallback"
+        self.insurance_version = "rule-fallback"
         self.truck_sequences: Dict[str, deque] = {}
         self.truck_ins_sequences: Dict[str, deque] = {}
         self.thermal_age = ThermalAgeTracker(
@@ -45,17 +48,27 @@ class ColdChainLSTMEngine:
 
     def _load_models(self):
         if os.path.exists(SPOILAGE_WEIGHTS):
+            self.spoilage_version = self._artifact_version(SPOILAGE_WEIGHTS)
             self.spoilage_model.load_state_dict(
                 torch.load(SPOILAGE_WEIGHTS, map_location="cpu", weights_only=True)
             )
             self.spoilage_model.eval()
             self.spoilage_loaded = True
         if os.path.exists(INSURANCE_WEIGHTS):
+            self.insurance_version = self._artifact_version(INSURANCE_WEIGHTS)
             self.insurance_model.load_state_dict(
                 torch.load(INSURANCE_WEIGHTS, map_location="cpu", weights_only=True)
             )
             self.insurance_model.eval()
             self.insurance_loaded = True
+
+    @staticmethod
+    def _artifact_version(path: str) -> str:
+        digest = hashlib.sha256()
+        with open(path, "rb") as artifact:
+            for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def _build_padded_sequence(self, buf: deque, step_vec: List[float]) -> torch.Tensor:
         buf.append(step_vec)
@@ -247,6 +260,7 @@ class ColdChainLSTMEngine:
             "nearest_safe_market": None,
             "alert_message": alert_msg,
             "model_type": "PyTorch-SpoilageLSTM" if self.spoilage_loaded else "Kinetic-Fallback",
+            "model_version": self.spoilage_version,
             "explanation": spoilage_explanation,
         }
 

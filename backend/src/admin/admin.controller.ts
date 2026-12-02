@@ -4,6 +4,7 @@ import {
 } from '@nestjs/common';
 import { Request } from 'express';
 import { AdminService } from './admin.service';
+import { MlopsService } from './mlops.service';
 import { AuthGuardMiddleware } from '../middlewares/auth.middleware';
 
 // Simple decorator-based role check helper
@@ -15,7 +16,35 @@ function assertAdmin(req: Request) {
 @Controller('api/admin')
 export class AdminController {
   private readonly logger = new Logger(AdminController.name);
-  constructor(private readonly adminService: AdminService) {}
+  constructor(private readonly adminService: AdminService, private readonly mlopsService: MlopsService) {}
+
+  @Get('mlops/summary')
+  async getMlopsSummary(@Req() req: Request) {
+    assertAdmin(req);
+    return this.mlopsService.monitoringSummary();
+  }
+
+  @Get('mlops/drift')
+  async getMlopsDrift(@Req() req: Request) {
+    assertAdmin(req);
+    return this.mlopsService.driftReport();
+  }
+
+  @Get('mlops/predictions')
+  async getMlopsPredictions(@Req() req: Request, @Query('limit') limit?: string) {
+    assertAdmin(req);
+    const parsed = limit === undefined ? 100 : Number(limit);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 500) throw new BadRequestException('limit must be an integer from 1 to 500.');
+    return this.mlopsService.listPredictions(parsed);
+  }
+
+  @Post('mlops/predictions/:id/outcome')
+  async recordMlopsOutcome(@Req() req: Request, @Param('id') id: string, @Body() body: any) {
+    assertAdmin(req);
+    const result = await this.mlopsService.recordOutcome(id, req.user!.sub, body);
+    await this.adminService.logActivity(req.user!.sub, 'RECORD_ML_OUTCOME', 'ML_PREDICTION', id, { outcome_type: body?.outcome_type });
+    return result;
+  }
 
   // ─── METRICS ──────────────────────────────────────────────────────────────
   @Get('metrics')

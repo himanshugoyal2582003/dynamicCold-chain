@@ -491,6 +491,7 @@ def process_telemetry(req: RawIoTTelemetry, identifier: str | None = None, recor
         bad_env_rsl_hours=lstm_out["bad_env_rsl_hours"],
         environment_condition=lstm_out["environment_condition"],
         model_type=lstm_out["model_type"],
+        model_version=lstm_out.get("model_version"),
         physics_remaining_hours=lstm_out["physics_remaining_hours"],
         equivalent_age_hours=lstm_out["equivalent_age_hours"],
         ml_residual_hours=lstm_out["ml_residual_hours"],
