@@ -83,6 +83,21 @@ function metric(value: number | null, suffix: string) {
   return value === null ? 'Unavailable' : `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${suffix}`;
 }
 
+function formatRescueError(err: unknown, fallback: string, role: Role): string {
+  const raw = err instanceof Error && err.message.trim() ? err.message.trim() : fallback;
+  const httpMatch = raw.match(/^(?:GET|POST|PUT|PATCH|DELETE)\s+\S+\s+failed with HTTP \d+:\s*(.+)$/);
+  const detail = httpMatch ? httpMatch[1].trim() : raw;
+  if (role === 'truckUser') {
+    if (/GPS accuracy insufficient/i.test(detail)) {
+      return `${detail}. Ensure high-accuracy location sharing is active on the My Truck page and wait for a clearer fix.`;
+    }
+    if (/Truck GPS location unavailable|GPS location is stale|Missing GPS|GPS accuracy unavailable/i.test(detail)) {
+      return `${detail}. Start GPS location sharing on the My Truck page so the server receives a fresh fix.`;
+    }
+  }
+  return detail;
+}
+
 export default function RescuePanel({ tripId, role, tripStatus, gpsSynced = true }: {
   tripId: string;
   role: Role;
@@ -92,7 +107,8 @@ export default function RescuePanel({ tripId, role, tripStatus, gpsSynced = true
   const path = `/api/trips/${tripId}/rescue`;
   const heading = useId();
   const [events, setEvents] = useState<RescueEvent[] | null>(null);
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [previewId, setPreviewId] = useState('');
@@ -101,17 +117,19 @@ export default function RescuePanel({ tripId, role, tripStatus, gpsSynced = true
   const [confirmation, setConfirmation] = useState('');
   const [verified, setVerified] = useState(false);
   const sequence = useRef(0);
+  const error = actionError || loadError;
 
   const refresh = useCallback(async () => {
     const request = ++sequence.current;
     try {
       const rows = await apiFetch<RescueEvent[]>(path);
       if (request !== sequence.current) return;
+      setLoadError('');
       setEvents(previous => previous && JSON.stringify(previous) === JSON.stringify(rows) ? previous : rows);
     } catch (e) {
-      if (request === sequence.current) setError(e instanceof Error ? e.message : 'Could not load rescue history.');
+      if (request === sequence.current) setLoadError(formatRescueError(e, 'Could not load rescue history.', role));
     }
-  }, [path]);
+  }, [path, role]);
 
   const isInProgress = tripStatus === 'IN_PROGRESS';
   useEffect(() => {
@@ -122,12 +140,12 @@ export default function RescuePanel({ tripId, role, tripStatus, gpsSynced = true
 
   async function mutate(action: () => Promise<void>) {
     setBusy(true);
-    setError('');
+    setActionError('');
     setNotice('');
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not update rescue.');
+      setActionError(formatRescueError(e, 'Could not update rescue.', role));
     } finally {
       await refresh();
       setBusy(false);
@@ -173,7 +191,7 @@ export default function RescuePanel({ tripId, role, tripStatus, gpsSynced = true
   return <section id="cargo-rescue" aria-labelledby={heading} className="space-y-3 rounded border border-slate-200 bg-white p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 id={heading} className="font-semibold">Cargo rescue</h3>
-      <button type="button" className="btn-ghost text-xs" disabled={busy} onClick={() => { setError(''); void refresh(); }}>Refresh</button>
+      <button type="button" className="btn-ghost text-xs" disabled={busy} onClick={() => { setLoadError(''); setActionError(''); void refresh(); }}>Refresh</button>
     </div>
     {error && <ErrorAlert message={error} />}
     {notice && <p role="status" className="text-sm text-slate-700">{notice}</p>}

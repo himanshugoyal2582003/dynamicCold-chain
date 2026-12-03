@@ -23,7 +23,8 @@ test('GPS validation', async t => {
         ['invalid coordinates', { latitude: 0, longitude: 0 }, 400],
         ['out of range', { latitude: 91 }, 400],
         ['unknown GPS accuracy', { accuracy_m: null }, 400],
-        ['inaccurate GPS', { accuracy_m: 101 }, 400],
+        ['negative GPS accuracy', { accuracy_m: -1 }, 400],
+        ['inaccurate GPS', { accuracy_m: 5001 }, 400],
         ['future timestamp', { recorded_at: iso(6000) }, 400],
         ['before trip', { recorded_at: iso(-21000) }, 400],
         ['stale', { recorded_at: iso(-61000) }, 503],
@@ -36,6 +37,8 @@ test('GPS validation', async t => {
     }
     const location = await getLocation(valid);
     assert.deepEqual([location.latitude, location.longitude, location.accuracyMeters], [28.61, 77.21, 15]);
+    const balancedLocation = await getLocation({ ...valid, accuracy_m: 500 });
+    assert.equal(balancedLocation.accuracyMeters, 500);
 });
 
 test('live telemetry validation', async t => {

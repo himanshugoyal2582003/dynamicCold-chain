@@ -1,4 +1,4 @@
-﻿import {
+import {
     Injectable,
     BadRequestException,
     ServiceUnavailableException
@@ -9,7 +9,10 @@ import { NeonService } from '../neon/neon.service';
 @Injectable()
 export class RescueLocationService {
     private readonly MAX_GPS_AGE_MS = 60000;
-    private readonly MAX_ACCURACY_METERS = 100;
+    private readonly MAX_ACCURACY_METERS = (() => {
+        const configured = Number(process.env.RESCUE_MAX_GPS_ACCURACY_METERS);
+        return Number.isFinite(configured) && configured > 0 ? configured : 5000;
+    })();
     private readonly MAX_CLOCK_SKEW_MS = 5000;
 
     constructor(
@@ -94,8 +97,11 @@ export class RescueLocationService {
             accuracy < 0 ||
             accuracy > this.MAX_ACCURACY_METERS
         ) {
+            const detail = Number.isFinite(accuracy)
+                ? `reported ${Math.round(accuracy)} m; max ${this.MAX_ACCURACY_METERS} m`
+                : `max ${this.MAX_ACCURACY_METERS} m`;
             throw new BadRequestException(
-                'GPS accuracy insufficient'
+                `GPS accuracy insufficient (${detail})`
             );
         }
 

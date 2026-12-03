@@ -89,7 +89,7 @@ export default function TripHistory() {
                 </div>
                 {trip.notes && <p className="text-xs mt-3 p-2 rounded bg-neutral-50 text-slate-600">{trip.notes}</p>}
                 <button type="button" className="btn-ghost mt-2 text-xs" aria-expanded={rescueTripId === trip.id} onClick={() => setRescueTripId(rescueTripId === trip.id ? null : trip.id)}>Cargo rescue history</button>
-                {rescueTripId === trip.id && <RescuePanel tripId={trip.id} tripStatus={trip.status} role="truckUser" />}
+                {rescueTripId === trip.id && <div className="mt-3"><RescuePanel tripId={trip.id} tripStatus={trip.status} role="truckUser" /></div>}
               </article>
             ))}
           </div>

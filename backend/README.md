@@ -42,7 +42,7 @@ When the cargo has been handed over, the driver or a manager records the handoff
 
 - Apply the versioned migrations through `006_cargo_rescue_engine.sql` before serving the rescue endpoints. For local manual testing, point `DATABASE_URL` at a dedicated disposable PostgreSQL database and run `npm run db:migrate` from `backend/`.
 - Set `OSRM_BASE_URL` to the origin of an approved OSRM service. This provider receives the truck’s GPS coordinates and the candidate coordinates. When the setting is empty or routing fails, affected candidates display unavailable estimates and cannot be approved. The compiled backend includes the warehouse dataset. `WAREHOUSE_DATA_PATH` can override the file path.
-- GPS must report accuracy of 100 m or better and be at most 60 seconds old. The paired sensor’s live LSTM feed must be at most 30 seconds old. The service rejects fallback and simulated input, and rejects predictions produced with a sensor setpoint that disagrees with the configured truck target.
+- GPS must report accuracy of 5000 m or better (configurable via `RESCUE_MAX_GPS_ACCURACY_METERS`) and be at most 60 seconds old. The paired sensor’s live LSTM feed must be at most 30 seconds old. The service rejects fallback and simulated input, and rejects predictions produced with a sensor setpoint that disagrees with the configured truck target.
 - OSRM driving routes are estimates and the routing profile does not account for live traffic or truck-specific restrictions. The UI displays route geometry from the evaluation. Facility checks and cargo handoffs are recorded human confirmations. LSTM shelf-life estimates are advisory and have not been validated on real-world trips.
 
 ### REST API
