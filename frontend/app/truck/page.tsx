@@ -179,6 +179,7 @@ export default function TruckPanel() {
   const gpsSessionRef = useRef<GpsSession | null>(null);
   const watchIdRef = useRef<number | null>(null);
   const locationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const telemetryInFlightRef = useRef(false);
 
   // ── Route state ──
 
@@ -199,6 +200,8 @@ export default function TruckPanel() {
       setTelemetryLoading(false);
       return;
     }
+    if (telemetryInFlightRef.current) return;
+    telemetryInFlightRef.current = true;
     setTelemetryLoading(true);
     setTelemetryError('');
     try {
@@ -213,6 +216,7 @@ export default function TruckPanel() {
     } catch (e: any) {
       setTelemetryError(e?.message || 'Could not load truck telemetry.');
     } finally {
+      telemetryInFlightRef.current = false;
       setTelemetryLoading(false);
     }
   }, []);

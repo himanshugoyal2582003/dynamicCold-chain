@@ -35,6 +35,7 @@ async function proxyToBackend(request: Request): Promise<Response> {
       body: BODYLESS_METHODS.has(request.method) ? undefined : await request.arrayBuffer(),
       redirect: 'manual',
       cache: 'no-store',
+      signal: AbortSignal.timeout(25000),
     });
 
     const responseHeaders = new Headers(upstream.headers);
