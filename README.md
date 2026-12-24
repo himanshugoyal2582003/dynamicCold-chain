@@ -147,3 +147,17 @@ All seeded demo accounts use password `password123`:
 - `POST /api/predict/insurance` — Runs `InsuranceLSTM` dynamic premium calculation (`₹/mo`)
 - `GET /api/trucks/{truck_id}/telemetry` — Simulated truck telemetry enriched with `SpoilageLSTM`
 - `WS /ws/telemetry/{truck_id}` — 10-second live WebSocket telemetry stream
+
+
+## Visual Proof & Hardware / ML Artifacts
+
+### India Cold-Storage GIS Map (4,934 Warehouses)
+![India Cold Storage Map](docs/images/warehouse_map_india.png)
+
+### Dual-LSTM Benchmark Chart (Spoilage & Insurance)
+![LSTM Benchmark Chart](docs/images/lstm_benchmark_chart.png)
+
+### ESP32-S3 + DHT22 IoT Sensor Prototype & Wiring
+| Prototype | Wiring Diagram |
+| --- | --- |
+| ![ESP32 IoT Prototype](iot/imgs/Integrated%20ESP32%20IoT%20Sensor%20Prototype.png) | ![Wiring Diagram](iot/esp32s3-dht22-firebase/docs/wiring_diagram.png) |
